@@ -1,0 +1,480 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VST Visual Perception Benchmark Lab</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span>VST Visual Perception Lab</span>
+      <span class="brand-badge">ISMAR 2026 1:1 复刻 · 单人双眼版</span>
+    </div>
+    <nav class="tabs" id="nav-tabs">
+      <button class="tab-btn active" data-tab="hub">1. 实验总览</button>
+      <button class="tab-btn" data-tab="calibration">2. 仪器与尺寸标定</button>
+      <button class="tab-btn" data-tab="va">3. 视敏度 (VA)</button>
+      <button class="tab-btn" data-tab="dva">4. 动态视敏度 (DVA·拖影)</button>
+      <button class="tab-btn" data-tab="cs">5. 对比度 (CS)</button>
+      <button class="tab-btn" data-tab="cv">6. 色觉 (CV)</button>
+    </nav>
+    <div class="topbar-right">
+      <span id="meter-status-pill" class="pill"><span class="dot"></span>检测校色仪...</span>
+      <button class="btn btn-sm" id="btn-fullscreen-toggle" title="切换浏览器全屏">全屏 (F11)</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- ==================== TAB 1: HUB ==================== -->
+    <section id="view-hub" class="view active">
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2>单人跨设备实验进度矩阵（目标：VA ×3 · DVA ×3 · CS ×3 · CV ×2）</h2>
+            <div class="muted" id="hub-subtitle">
+              设备：<code>eyes</code> / <code>Vision Pro</code> / <code>Quest 3</code> / <code>Pico Space Pro</code> ·
+              光照：按用户实测照度（正常光 / 低光） · 双眼 <code>Both</code>
+            </div>
+          </div>
+          <div style="display:flex; gap:8px;">
+            <button class="btn" id="btn-refresh-hub">刷新进度</button>
+            <button class="btn btn-primary" id="btn-run-analyze">生成对比报告与图表</button>
+          </div>
+        </div>
+        <div id="hub-matrix-container"></div>
+        <div id="analyze-output" class="result-box" style="display:none;"></div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <h3>推荐平衡顺序（抗疲劳 & 学习效应）</h3>
+          <p class="muted" style="margin-top:0;">
+            建议按 <b>正常光 (Session 1)</b> 与 <b>低光 (Session 2)</b> 分开测试（切换光照后静坐 5 分钟暗/明适应）。
+            每戴上一台头显，先等 <b>15–30 秒</b> 让透视自动曝光/白平衡稳定，再按 <b>CS → VA → CV</b> 顺序完成。
+          </p>
+          <table>
+            <thead>
+              <tr><th>轮次</th><th>建议设备顺序</th><th>本轮项目</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>第 1 轮</td><td>eyes → Vision Pro → Quest 3 → Pico Space Pro</td><td>CS → VA → CV</td></tr>
+              <tr><td>第 2 轮</td><td>Vision Pro → Pico Space Pro → eyes → Quest 3</td><td>CS → VA → CV</td></tr>
+              <tr><td>第 3 轮</td><td>Pico Space Pro → Quest 3 → Vision Pro → eyes</td><td>CS → VA（CV 已测满 2 次可免）</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3>设备固件与显示器元数据记录</h3>
+            <button class="btn btn-sm btn-primary" id="btn-save-meta">保存记录</button>
+          </div>
+          <div class="form-row">
+            <label class="field" style="flex:1; min-width:160px;">Vision Pro 系统版本
+              <input type="text" id="meta-vp-fw" placeholder="例如 visionOS 2.x" />
+            </label>
+            <label class="field" style="flex:1; min-width:160px;">Quest 3 系统版本
+              <input type="text" id="meta-q3-fw" placeholder="例如 Horizon OS v7x" />
+            </label>
+          </div>
+          <div class="form-row">
+            <label class="field" style="flex:1; min-width:150px;">Pico Space Pro 系统版本
+              <input type="text" id="meta-pico-fw" placeholder="例如 PICO OS x.x" />
+            </label>
+            <label class="field" style="flex:1; min-width:180px;">显示器型号（自动读 EDID，可手工补充具体型号）
+              <input type="text" id="meta-monitor" placeholder="例如 LG ULTRAGEAR+ (GSM5BEE)" />
+            </label>
+            <button class="btn btn-sm" id="btn-detect-display" style="align-self:flex-end;" title="根据浏览器当前所在屏幕自动读取 EDID 型号">识别当前屏幕</button>
+          </div>
+          <div class="muted" id="detected-display-hint" style="margin:-6px 0 10px; font-size:12px;"></div>
+          <div class="form-row">
+            <label class="field" style="width:130px;">显示器亮度档 (%)
+              <input type="text" id="meta-monitor-pct" placeholder="例如 100%" />
+            </label>
+            <label class="field" style="flex:1; min-width:160px;">实测白场亮度 cd/m²（自动同步灰阶 255）
+              <input type="number" step="0.1" id="meta-monitor-nits" placeholder="例如 180.5（或点右侧测白场）" />
+            </label>
+            <button class="btn btn-sm" id="btn-measure-white-nits" style="align-self:flex-end;" title="使用 i1Display Pro 在屏幕中心测量 RGB 255 纯白亮度并同步至灰阶标定表">测白场 (RGB 255)</button>
+          </div>
+          <div class="muted">
+            当前环境光实测：
+            正常光 <b id="hub-lux-normal">未测</b> ·
+            低光 <b id="hub-lux-low">未测</b> ·
+            白场 <b id="hub-white-nits">未测</b> ·
+            灰阶标定 <b id="hub-gray-status">未完成</b>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h3>最近记录（自动保存在 <code>recordings/</code>）</h3>
+          <span class="muted" id="recent-count-label">0 条</span>
+        </div>
+        <div style="overflow-x:auto;">
+          <table>
+            <thead>
+              <tr><th>时间</th><th>测试</th><th>光照</th><th>设备</th><th>结果</th><th>文件</th><th>操作</th></tr>
+            </thead>
+            <tbody id="recent-recordings-body"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 2: CALIBRATION ==================== -->
+    <section id="view-calibration" class="view">
+      <div class="grid-2">
+        <!-- i1Display Pro & Ambient Lux -->
+        <div class="card">
+          <div class="card-header">
+            <h2>1. i1Display Pro 联机 & 环境照度测量</h2>
+            <button class="btn btn-sm" id="btn-check-meter">重新检测</button>
+          </div>
+          <div class="form-row">
+            <label class="field" style="flex:1;">ArgyllCMS <code>spotread.exe</code> 路径
+              <input type="text" id="cal-spotread-path" placeholder="C:\Argyll_V3.3.0\bin\spotread.exe" />
+            </label>
+            <label class="field" style="width:110px;">屏幕模式
+              <select id="cal-display-flag">
+                <option value="l">LCD (-y l)</option>
+                <option value="c">CRT (-y c)</option>
+              </select>
+            </label>
+            <button class="btn btn-sm" id="btn-save-spotread" style="align-self:flex-end;">保存路径</button>
+          </div>
+
+          <p class="muted" style="margin:6px 0 12px;">
+            请按你的<b>实际环境光</b>测量并保存（原论文 572 / 117 lux 仅作参考，不必强行凑数）。测环境光时，将 <b>i1Display Pro 白色柔光扩散罩扣在镜头上</b>，放在眼睛/头显位置朝向显示器方向点击自动读数；所有测试页、CSV 记录与对比图都会自动以你的实测照度为准。
+          </p>
+
+          <table>
+            <thead>
+              <tr><th>光照条件</th><th>实测照度 (Lux)</th><th>色温 (K)</th><th>原论文参考</th><th>操作</th></tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><b>Normal (正常光)</b></td>
+                <td><input type="number" step="0.1" id="lux-normal-input" style="width:95px;" placeholder="实测 lux" /></td>
+                <td><input type="number" step="1" id="cct-normal-input" style="width:85px;" placeholder="K" /></td>
+                <td class="muted">572 lux</td>
+                <td><button class="btn btn-sm btn-primary" id="btn-read-lux-normal">自动测照度</button></td>
+              </tr>
+              <tr>
+                <td><b>Low (低光)</b></td>
+                <td><input type="number" step="0.1" id="lux-low-input" style="width:95px;" placeholder="实测 lux" /></td>
+                <td><input type="number" step="1" id="cct-low-input" style="width:85px;" placeholder="K" /></td>
+                <td class="muted">117 lux</td>
+                <td><button class="btn btn-sm btn-primary" id="btn-read-lux-low">自动测照度</button></td>
+              </tr>
+            </tbody>
+          </table>
+          <div style="margin-top:10px; display:flex; justify-content:space-between; align-items:center;">
+            <span class="muted" id="ambient-meter-msg">等待测量（请确保 DisplayCAL 主程序未占用校色仪）</span>
+            <button class="btn btn-sm" id="btn-save-ambient">保存照度数据</button>
+          </div>
+        </div>
+
+        <!-- VA Physical Ruler Calibration -->
+        <div class="card">
+          <div class="card-header">
+            <h2>2. 视敏度 (VA) 物理尺寸校准（2.40 cm）</h2>
+            <button class="btn btn-sm btn-primary" id="btn-save-va-cal">保存尺寸校准</button>
+          </div>
+          <p class="muted" style="margin-top:0;">
+            严格对齐原论文：观距锁定 <b>1.00 m</b>，用直尺贴屏幕测量下方 <b>E 视标高度 = 2.40 cm</b>。
+            当前浏览器 <code>devicePixelRatio = <span id="cal-dpr">1</span></code>。
+          </p>
+          <div class="va-cal-preview">
+            <svg id="cal-e-svg" viewBox="0 0 5 5" width="91" height="91" shape-rendering="crispEdges">
+              <path d="M0,0 H5 V1 H1 V2 H5 V3 H1 V4 H5 V5 H0 Z" fill="#000000" />
+            </svg>
+          </div>
+          <div class="form-row" style="margin-top:12px;">
+            <input type="range" id="cal-e-slider" min="30" max="260" step="0.5" value="91" style="flex:1;" />
+            <button class="btn btn-sm" id="cal-e-minus">-0.5px</button>
+            <button class="btn btn-sm" id="cal-e-plus">+0.5px</button>
+            <input type="number" id="cal-e-px-input" step="0.5" value="91" style="width:82px;" />
+            <span class="muted">CSS px</span>
+          </div>
+          <div class="muted" id="cal-e-info"></div>
+        </div>
+      </div>
+
+      <!-- 16-step Grayscale Luminance Calibration -->
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2>3. 对比度 (CS) 16 档灰阶亮度标定（Grayscale → 物理 Weber logCS）</h2>
+            <div class="muted">
+              拨开 i1Display Pro 柔光罩、将镜头平贴在屏幕中央测量框上。点击「一键自动连测 16 档灰阶」即可全屏自动扫完并保存；也可随时单点重测或手工录入 <code>cd/m²</code>。
+            </div>
+          </div>
+          <div style="display:flex; gap:8px;">
+            <button class="btn btn-primary" id="btn-auto-sweep">一键自动连测 16 档灰阶</button>
+            <button class="btn" id="btn-save-gray-cal">保存标定表</button>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div style="max-height:420px; overflow-y:auto;">
+            <table>
+              <thead>
+                <tr><th>色块</th><th>RGB 灰阶</th><th>Virtual Contrast</th><th>实测亮度 (cd/m²)</th><th>物理 Weber</th><th>物理 logCS</th><th>操作</th></tr>
+              </thead>
+              <tbody id="gray-cal-tbody"></tbody>
+            </table>
+          </div>
+          <div>
+            <h3>实时标定曲线预览</h3>
+            <div class="cal-svg-box">
+              <svg id="gray-cal-chart" viewBox="0 0 520 300" width="100%" height="300"></svg>
+            </div>
+            <p class="muted" style="margin-top:8px;">
+              提示：显示器必须在 <b>sRGB / 非 HDR / 锁定固定亮度</b> 状态下完成标定，且后续所有 CS 测试期间切勿改动显示器亮度或对比度。
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 3: VA TEST ==================== -->
+    <section id="view-va" class="view">
+      <div class="test-toolbar">
+        <div class="form-row" style="margin:0;">
+          <label class="field">光照条件
+            <select id="va-light">
+              <option value="Normal">Normal 正常光（未测照度）</option>
+              <option value="Low">Low 低光（未测照度）</option>
+            </select>
+          </label>
+          <label class="field">测试设备
+            <select id="va-device">
+              <option value="eyes">eyes (裸眼)</option>
+              <option value="Vision Pro">Vision Pro</option>
+              <option value="Quest 3">Quest 3</option>
+              <option value="Pico Space Pro">Pico Space Pro</option>
+            </select>
+          </label>
+          <label class="field">观距 (m)
+            <input type="number" id="va-distance" value="1.0" step="0.05" style="width:76px;" />
+          </label>
+        </div>
+        <button class="btn btn-primary" id="btn-va-start">开始全屏视敏度测试</button>
+      </div>
+
+      <div class="card">
+        <h3>测试说明（1:1 复刻 ISMAR 2026 <code>VisionTestE.cs</code>）</h3>
+        <ul class="muted" style="margin:6px 0 0 18px;">
+          <li>保持眼睛距屏幕 <b>1.00 m</b>（双眼 <code>Both</code>），佩戴头显时等待 15–30 秒让透视曝光稳定。</li>
+          <li>使用键盘方向键 <b>↑ ↓ ← →</b> 指示字母 <b>E</b> 的开口方向。</li>
+          <li>算法与原论文代码完全一致：同一尺寸<b>连续答对 8 次</b>缩小视标，答错 1 次增大下界，二分收敛至阈值后自动保存 CSV 至 <code>recordings/</code>。</li>
+          <li>测试途中按 <code>Esc</code> 可随时中止退出（不保存未完成记录）。</li>
+        </ul>
+        <div id="va-last-result" class="result-box" style="display:none;"></div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 4: DYNAMIC VA (MOTION BLUR / DVA) ==================== -->
+    <section id="view-dva" class="view">
+      <div class="test-toolbar">
+        <div class="form-row" style="margin:0;">
+          <label class="field">光照条件
+            <select id="dva-light">
+              <option value="Normal">Normal 正常光（未测照度）</option>
+              <option value="Low">Low 低光（未测照度）</option>
+            </select>
+          </label>
+          <label class="field">测试设备
+            <select id="dva-device">
+              <option value="eyes">eyes (裸眼)</option>
+              <option value="Vision Pro">Vision Pro</option>
+              <option value="Quest 3">Quest 3</option>
+              <option value="Pico Space Pro">Pico Space Pro</option>
+            </select>
+          </label>
+          <label class="field">运动角速度 (°/s)
+            <select id="dva-speed">
+              <option value="10">10 °/s（温和）</option>
+              <option value="15" selected>15 °/s（推荐标准）</option>
+              <option value="25">25 °/s（高速压力）</option>
+            </select>
+          </label>
+          <label class="field">阶梯严格度
+            <select id="dva-streak">
+              <option value="8" selected>连对 8 次缩小（严格对齐静态 VA）</option>
+              <option value="4">连对 4 次缩小（快速版）</option>
+            </select>
+          </label>
+          <label class="field">观距 (m)
+            <input type="number" id="dva-distance" value="1.0" step="0.05" style="width:76px;" />
+          </label>
+        </div>
+        <button class="btn btn-primary" id="btn-dva-start">开始全屏动态视敏度测试</button>
+      </div>
+
+      <div class="card">
+        <h3>测试说明（定量检测 VST 运动模糊 / 时域降噪拖影）</h3>
+        <ul class="muted" style="margin:6px 0 0 18px;">
+          <li>沿用与静态 VA 完全相同的 <b>1.00 m 观距</b> 与 <b>2.40 cm 标定尺度</b>，按实测像素比例精确换算物理角速度（15 °/s ≈ 26.2 cm/s）。</li>
+          <li>字母 <b>E</b> 以<b>绝对恒定速度</b>单向横穿屏幕中央测试带（边界无缝循环、绝不减速），避免折返点停顿作弊；每次按键后自动刷新开口方向。</li>
+          <li>用方向键 <b>↑ ↓ ← →</b> 作答；测试完毕自动计算 <b>Dynamic logMAR</b> 以及相对静态 VA 的 <b>运动模糊损耗 Δ<sub>motion</sub></b>（Δ 越大代表摄像头曝光/多帧降噪拖影越严重）。</li>
+        </ul>
+        <div id="dva-last-result" class="result-box" style="display:none;"></div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 4: CS TEST ==================== -->
+    <section id="view-cs" class="view">
+      <div class="test-toolbar">
+        <div class="form-row" style="margin:0;">
+          <label class="field">光照条件
+            <select id="cs-light">
+              <option value="Normal">Normal 正常光（未测照度）</option>
+              <option value="Low">Low 低光（未测照度）</option>
+            </select>
+          </label>
+          <label class="field">测试设备
+            <select id="cs-device">
+              <option value="eyes">eyes (裸眼)</option>
+              <option value="Vision Pro">Vision Pro</option>
+              <option value="Quest 3">Quest 3</option>
+              <option value="Pico Space Pro">Pico Space Pro</option>
+            </select>
+          </label>
+          <label class="field">单人防手滑确认
+            <select id="cs-confirm-mode">
+              <option value="confirm">开启（输2字母 + Enter/Space提交，Backspace可改）</option>
+              <option value="instant">关闭（原版：输满2字母立即提交）</option>
+            </select>
+          </label>
+        </div>
+        <button class="btn btn-primary" id="btn-cs-start">开始全屏对比度测试</button>
+      </div>
+
+      <div class="card">
+        <h3>测试说明（1:1 复刻 ISMAR 2026 <code>ContrastController.cs</code> + 物理标定换算）</h3>
+        <ul class="muted" style="margin:6px 0 0 18px;">
+          <li>保持眼睛距屏幕 <b>1.00 m</b>，显示器亮度锁定与灰阶标定时完全一致。</li>
+          <li>屏幕中央会出现两个不同大写字母（A–Z），请用键盘输入你看到的两个字母。</li>
+          <li>默认开启<b>单人防手滑确认</b>：敲完两个字母后按 <code>Enter</code> 或 <code>Space</code> 提交，敲错可按 <code>Backspace</code> 修改；<b>若看不清字母，直接按 <code>Space</code>（空格）即可跳过并判定本级未辨认，自动进入下一阶段</b>。</li>
+          <li>若在纯黑（对比度 1.0）连续 2 次均无法辨认，自动判定触底（<code>logCS = 0.0</code>）并结束。</li>
+        </ul>
+        <div id="cs-last-result" class="result-box" style="display:none;"></div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 5: CV TEST ==================== -->
+    <section id="view-cv" class="view">
+      <div class="test-toolbar">
+        <div class="form-row" style="margin:0;">
+          <label class="field">光照条件
+            <select id="cv-light">
+              <option value="Normal">Normal 正常光（未测照度）</option>
+              <option value="Low">Low 低光（未测照度）</option>
+            </select>
+          </label>
+          <label class="field">测试设备
+            <select id="cv-device">
+              <option value="eyes">eyes (裸眼)</option>
+              <option value="Vision Pro">Vision Pro</option>
+              <option value="Quest 3">Quest 3</option>
+              <option value="Pico Space Pro">Pico Space Pro</option>
+            </select>
+          </label>
+        </div>
+        <div style="display:flex; gap:8px;">
+          <button class="btn btn-primary" id="btn-cv-start">开始打乱并全屏测试</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>测试说明（1:1 复刻 ISMAR 2026 FM-100 色觉排序）</h3>
+        <ul class="muted" style="margin:6px 0 0 18px;">
+          <li>观距缩短至 <b>50 cm</b>（校准后的 PC 显示器）。共 4 行 × 22 块，采用原仓库 <code>colors.json</code> 完全一致的 88 个色值。</li>
+          <li>每行最左、最右两块（带圆点锁定标记）固定不可移动，请将中间 20 块按色相平滑过渡排序。</li>
+          <li>支持两种操作：<b>鼠标拖拽插入</b>，或者<b>依次点击两个色块直接互换</b>（透过头显操作更轻松）。</li>
+        </ul>
+        <div id="cv-last-result" class="result-box" style="display:none;"></div>
+      </div>
+
+      <!-- FM-100 Pure-White Stage -->
+      <div id="cv-stage" class="cv-stage-white" style="display:none;">
+        <div style="width:100%; max-width:1160px; display:flex; justify-content:space-between; align-items:center; margin-bottom:20px;">
+          <div style="font-size:13px; color:#64748b;" id="cv-stage-meta">FM-100 Color Vision Test</div>
+          <div style="display:flex; gap:10px; align-items:center;">
+            <span style="font-size:13px; color:#64748b;" id="cv-timer">00:00</span>
+            <button class="btn btn-sm" id="btn-cv-cancel">取消退出</button>
+            <button class="btn btn-sm btn-primary" id="btn-cv-submit">提交并计算 TES</button>
+          </div>
+        </div>
+        <div id="cv-rows-container"></div>
+        <div style="margin-top:8px; font-size:12.5px; color:#94a3b8;">
+          操作方式：拖动色块插入目标位置，或点击两块直接交换（首尾带白点为固定参考色）
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ==================== FULLSCREEN VA STAGE ==================== -->
+  <div id="va-stage" class="stage-fullscreen">
+    <div class="stage-hud-top">
+      <span id="va-hud-left">VA Test</span>
+      <span id="va-hud-right"></span>
+      <button class="btn btn-sm" id="btn-va-abort">Esc 退出</button>
+    </div>
+    <div id="va-e-wrap">
+      <svg id="va-e-svg" viewBox="0 0 5 5" width="91" height="91">
+        <path d="M0,0 H5 V1 H1 V2 H5 V3 H1 V4 H5 V5 H0 Z" fill="#000000" />
+      </svg>
+    </div>
+    <div class="stage-hud-bottom" id="va-hud-bottom">按方向键 ↑ ↓ ← → 作答</div>
+  </div>
+
+  <!-- ==================== FULLSCREEN DVA STAGE ==================== -->
+  <div id="dva-stage" class="stage-fullscreen">
+    <div class="stage-hud-top">
+      <span id="dva-hud-left">DVA Test</span>
+      <span id="dva-hud-right"></span>
+      <button class="btn btn-sm" id="btn-dva-abort">Esc 退出</button>
+    </div>
+    <div id="dva-track-aperture">
+      <div id="dva-e-carrier">
+        <svg id="dva-e-svg" viewBox="0 0 5 5" width="91" height="91">
+          <path d="M0,0 H5 V1 H1 V2 H5 V3 H1 V4 H5 V5 H0 Z" fill="#000000" />
+        </svg>
+      </div>
+    </div>
+    <div class="stage-hud-bottom" id="dva-hud-bottom">追视移动的 E 并按方向键 ↑ ↓ ← → 作答</div>
+  </div>
+
+  <!-- ==================== FULLSCREEN CS STAGE ==================== -->
+  <div id="cs-stage" class="stage-fullscreen">
+    <div class="stage-hud-top">
+      <span id="cs-hud-left">CS Test</span>
+      <span id="cs-hud-right"></span>
+      <button class="btn btn-sm" id="btn-cs-abort">Esc 退出</button>
+    </div>
+    <div id="cs-letters">A B</div>
+    <div class="stage-hud-bottom">
+      <div id="cs-input-echo">_ _</div>
+      <div id="cs-hud-hint" style="margin-top:4px;">输入 2 个字母后按 Enter / Space 提交（Backspace 修改）；若看不清，直接按 Space 跳过进入下一级</div>
+    </div>
+  </div>
+
+  <!-- ==================== FULLSCREEN METER SWEEP OVERLAY ==================== -->
+  <div id="meter-overlay">
+    <div id="meter-patch-box"></div>
+    <div id="meter-overlay-status">
+      <span id="meter-overlay-text">准备测量...</span>
+      <button class="btn btn-sm btn-danger" id="btn-abort-sweep">中止连测</button>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script src="app.js?v=5"></script>
+</body>
+</html>

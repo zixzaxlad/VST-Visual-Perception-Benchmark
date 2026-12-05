@@ -1,5 +1,20 @@
 # VST Visual Perception Benchmark
 
+> **Fork Extension — Lightweight Web Benchmark Lab (`Web-Benchmark-Lab/`)**
+>
+> This fork extends the original IEEE ISMAR 2026 Unity 6 benchmark with a **zero-Unity, local Python + Web 1:1 replica** in [`Web-Benchmark-Lab/`](Web-Benchmark-Lab/), adding:
+> - **No Unity 6 required**: Runs fullscreen in any desktop browser via `python Web-Benchmark-Lab/start_lab.py` (or `Web-Benchmark-Lab/启动测试实验室.bat`), using the exact upstream `colors.json` and psychophysical algorithms.
+> - **X-Rite i1Display Pro Auto-Calibration**: Built-in ArgyllCMS `spotread` bridge for automatic ambient illuminance (Lux/CCT) readings and 16-step grayscale screen luminance sweeps (`Grayscale → Physical Weber logCS`).
+> - **Dynamic Visual Acuity (DVA) Module**: Constant-velocity moving Tumbling E (`10 / 15 / 25 °/s`) to quantify VST motion blur & temporal denoising (TNR) smearing (`Δ_motion = DVA − Static VA`).
+> - **Automated Analysis & Editorial Visualizations**: `python Web-Benchmark-Lab/analyze.py` overlays your measurements against the upstream 24-subject ISMAR 2026 baseline (`Dataset/summary.csv`), producing 300 DPI split comparison charts and a 3× Retina mobile editorial summary poster.
+> - **Anonymized Cross-Device Sample Dataset**: Includes an anonymized single-user repeated-measures comparison of **Pico Space Pro**, **Apple Vision Pro**, **Meta Quest 3**, and **naked eyes** (`Web-Benchmark-Lab/results/benchmark_report.md`).
+>
+> Quick start & SOP: see [`Web-Benchmark-Lab/EXPERIMENT_SOP.md`](Web-Benchmark-Lab/EXPERIMENT_SOP.md).
+>
+> ![Normal Light Comparison](Web-Benchmark-Lab/results/normal_light_comparison.png)
+
+---
+
 [![IEEE ISMAR 2026](https://img.shields.io/badge/IEEE-ISMAR%202026-00629B.svg)](https://ieeexplore.ieee.org/abstract/document/11764916) [Jump to Citation](#citation)
 
 **Videos** · [Bilibili (中文版)](https://www.bilibili.com/video/BV1pz1tzJE2J) · [YouTube (English)](https://www.youtube.com/watch?v=ystNfjcoxQo)

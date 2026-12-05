@@ -1,0 +1,1377 @@
+(() => {
+  "use strict";
+
+  const DEVICES = ["eyes", "Vision Pro", "Quest 3", "Pico Space Pro"];
+  const LIGHTS = ["Normal", "Low"];
+  const TARGETS = { VA: 3, DVA: 3, CS: 3, CV: 2 };
+  let lastSummaryData = null;
+
+  let appConfig = null;
+  let fmColors = null; // {"1": "#b2766f", ..., "88": "#b37673"}
+  let sweepAbortFlag = false;
+
+  // ---------- Utilities ----------
+  const $ = (id) => document.getElementById(id);
+
+  function showToast(msg, duration = 2600) {
+    const el = $("toast");
+    el.textContent = msg;
+    el.classList.add("show");
+    clearTimeout(showToast._t);
+    showToast._t = setTimeout(() => el.classList.remove("show"), duration);
+  }
+
+  function nowTimestamp24h() {
+    const d = new Date();
+    const pad = (n, l = 2) => String(n).padStart(l, "0");
+    return `${d.getFullYear()}_${pad(d.getMonth() + 1)}_${pad(d.getDate())}_${pad(d.getHours())}_${pad(d.getMinutes())}_${pad(d.getSeconds())}_${pad(d.getMilliseconds(), 3)}000`;
+  }
+
+  async function apiGet(url) {
+    const r = await fetch(url, { cache: "no-store" });
+    return r.json();
+  }
+
+  async function apiPost(url, data) {
+    const r = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(data),
+    });
+    return r.json();
+  }
+
+  function computeVisualAcuity(pxSize, calibratedPx, calibratedMeters = 0.024, eyeDistM = 1.0) {
+    // Exact formula matching VisionTestE.cs (lines 172-183 & 544-579)
+    const metersPerPx = calibratedMeters / calibratedPx;
+    const newESize = pxSize * metersPerPx;
+    const newEGapSize = 0.2 * newESize;
+    const angleDeg = 2 * Math.atan(newEGapSize / (2 * eyeDistM)) * (180 / Math.PI);
+    const marArcmin = angleDeg * 60.0;
+    const vaDecimal = 1.0 / marArcmin;
+    const logMAR = Math.log10(marArcmin);
+    return { vaDecimal, logMAR, marArcmin, physicalHeightMm: newESize * 1000 };
+  }
+
+  function interpolateWeberLogCS(virtualContrast, grayRows) {
+    const pts = (grayRows || [])
+      .filter((r) => r.luminance_cdm2 !== null && r.luminance_cdm2 !== "" && !isNaN(Number(r.luminance_cdm2)))
+      .map((r) => ({ vc: Number(r.virtual_contrast), lum: Number(r.luminance_cdm2) }))
+      .sort((a, b) => a.vc - b.vc);
+
+    if (pts.length < 2) return { weber: null, logCS: null };
+    const lBg = pts[0].lum;
+    if (lBg <= 0) return { weber: null, logCS: null };
+
+    const vc = Math.max(0, Math.min(1, Number(virtualContrast)));
+    let lTarget = pts[pts.length - 1].lum;
+    if (vc <= pts[0].vc) {
+      lTarget = pts[0].lum;
+    } else if (vc < pts[pts.length - 1].vc) {
+      for (let i = 0; i < pts.length - 1; i++) {
+        if (vc >= pts[i].vc && vc <= pts[i + 1].vc) {
+          const span = pts[i + 1].vc - pts[i].vc;
+          const t = span > 1e-9 ? (vc - pts[i].vc) / span : 0;
+          lTarget = pts[i].lum + t * (pts[i + 1].lum - pts[i].lum);
+          break;
+        }
+      }
+    }
+    const weber = Math.max(0, (lBg - lTarget) / lBg);
+    if (weber <= 1e-9) return { weber: 0, logCS: null };
+    return { weber, logCS: Math.log10(1 / weber) };
+  }
+
+  function enterFullscreen() {
+    if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+      document.documentElement.requestFullscreen().catch(() => {});
+    }
+  }
+
+  function exitFullscreenIfAny() {
+    if (document.fullscreenElement && document.exitFullscreen) {
+      document.exitFullscreen().catch(() => {});
+    }
+  }
+
+  // ---------- Navigation ----------
+  function switchTab(tabName) {
+    document.querySelectorAll(".tab-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.tab === tabName);
+    });
+    document.querySelectorAll(".view").forEach((v) => {
+      v.classList.toggle("active", v.id === `view-${tabName}`);
+    });
+    if (tabName === "hub") refreshHub();
+    if (tabName === "calibration") renderCalibrationUI();
+    syncLightSelectors();
+  }
+
+  document.querySelectorAll(".tab-btn").forEach((btn) => {
+    btn.addEventListener("click", () => switchTab(btn.dataset.tab));
+  });
+
+  $("btn-fullscreen-toggle").addEventListener("click", () => {
+    if (document.fullscreenElement) exitFullscreenIfAny();
+    else enterFullscreen();
+  });
+
+  // ---------- Meter Status ----------
+  async function checkMeterStatus() {
+    const pill = $("meter-status-pill");
+    const res = await apiGet("/api/meter/status");
+    if (res.available) {
+      pill.className = "pill ok";
+      pill.innerHTML = `<span class="dot"></span>Argyll spotread 已就绪`;
+      pill.title = res.spotread_path;
+    } else {
+      pill.className = "pill warn";
+      pill.innerHTML = `<span class="dot"></span>未找到 spotread (可手工填数)`;
+    }
+    return res;
+  }
+
+  // ---------- Light Label Formatting (User-Measured First) ----------
+  function formatLightLabel(light, includeRef = false) {
+    const info = appConfig?.ambient?.[light] || {};
+    const name = light === "Normal" ? "Normal 正常光" : "Low 低光";
+    const refLux = light === "Normal" ? 572 : 117;
+    if (info.measured_lux != null && info.measured_lux !== "") {
+      const cctPart = info.cct_k != null ? `, ${Math.round(info.cct_k)}K` : "";
+      const refPart = includeRef ? ` ｜ 论文参考 ${refLux} lux` : "";
+      return `${name}（实测 ${Number(info.measured_lux).toFixed(1)} lux${cctPart}${refPart}）`;
+    }
+    return includeRef
+      ? `${name}（尚未测照度 ｜ 论文参考 ${refLux} lux）`
+      : `${name}（尚未测照度）`;
+  }
+
+  function syncLightSelectors() {
+    for (const selId of ["va-light", "dva-light", "cs-light", "cv-light"]) {
+      const sel = $(selId);
+      if (!sel) continue;
+      Array.from(sel.options).forEach((opt) => {
+        opt.textContent = formatLightLabel(opt.value, false);
+      });
+    }
+    const sub = $("hub-subtitle");
+    if (sub) {
+      const nInfo = appConfig?.ambient?.Normal?.measured_lux;
+      const lInfo = appConfig?.ambient?.Low?.measured_lux;
+      const nTxt = nInfo != null ? `${Number(nInfo).toFixed(1)} lux` : "待测";
+      const lTxt = lInfo != null ? `${Number(lInfo).toFixed(1)} lux` : "待测";
+      sub.innerHTML = `设备：<code>eyes</code> / <code>Vision Pro</code> / <code>Quest 3</code> / <code>Pico Space Pro</code> · 实测光照：<code>Normal ${nTxt}</code> & <code>Low ${lTxt}</code>（论文参考 572 / 117 lux）· 双眼 <code>Both</code>`;
+    }
+  }
+
+  // ---------- Hub & Progress Matrix ----------
+  async function refreshHub() {
+    syncLightSelectors();
+    const summary = await apiGet("/api/recordings/summary");
+    const container = $("hub-matrix-container");
+    if (!summary.ok) return;
+    lastSummaryData = summary;
+
+    let html = "";
+    for (const light of LIGHTS) {
+      const lightLabel = formatLightLabel(light, true);
+      html += `<h3 style="margin:12px 0 6px;">${lightLabel}</h3>`;
+      html += `<table><thead><tr><th>设备</th><th>VA 静态视敏度 (3)</th><th>DVA 动态拖影 (3)</th><th>CS 对比度 (3)</th><th>CV 色觉 (2)</th></tr></thead><tbody>`;
+      for (const dev of DEVICES) {
+        const rec = summary.counts[light][dev];
+        html += `<tr><td><b>${dev}</b></td>`;
+        for (const ttype of ["VA", "DVA", "CS", "CV"]) {
+          const arr = rec[ttype] || [];
+          const n = arr.length;
+          const target = TARGETS[ttype];
+          const cls = n >= target ? "done" : n > 0 ? "partial" : "";
+          let medStr = "";
+          if (n > 0) {
+            const vals = arr.map((x) => x.value).filter((v) => !isNaN(v)).sort((a, b) => a - b);
+            if (vals.length) {
+              const mid = vals[Math.floor(vals.length / 2)];
+              medStr = ttype === "CV" ? ` · 中位 ${Math.round(mid)}` : ` · 中位 ${mid.toFixed(2)}`;
+            }
+          }
+          html += `<td><button class="matrix-cell ${cls}" data-jump-type="${ttype}" data-jump-light="${light}" data-jump-device="${dev}">${n} / ${target}${medStr}</button></td>`;
+        }
+        html += `</tr>`;
+      }
+      html += `</tbody></table>`;
+    }
+    container.innerHTML = html;
+
+    container.querySelectorAll(".matrix-cell").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const t = btn.dataset.jumpType.toLowerCase();
+        $(`${t}-light`).value = btn.dataset.jumpLight;
+        $(`${t}-device`).value = btn.dataset.jumpDevice;
+        switchTab(t);
+        showToast(`已选中 ${btn.dataset.jumpLight} · ${btn.dataset.jumpDevice}`);
+      });
+    });
+
+    // Recent table
+    $("recent-count-label").textContent = `共 ${summary.total_files} 条`;
+    const tbody = $("recent-recordings-body");
+    if (!summary.recent.length) {
+      tbody.innerHTML = `<tr><td colspan="7" class="muted" style="text-align:center;">暂无测试记录。请先在「2. 仪器与尺寸标定」完成校准后开始测试。</td></tr>`;
+    } else {
+      tbody.innerHTML = summary.recent
+        .map(
+          (r) => `<tr>
+            <td>${r.mtime}</td>
+            <td><b>${r.type}</b></td>
+            <td>${r.light}</td>
+            <td>${r.device}</td>
+            <td><code>${r.label}</code></td>
+            <td class="muted" style="font-size:11.5px;">${r.file}</td>
+            <td><button class="btn btn-sm btn-danger" data-del-file="${r.file}">删除</button></td>
+          </tr>`
+        )
+        .join("");
+      tbody.querySelectorAll("[data-del-file]").forEach((b) => {
+        b.addEventListener("click", async () => {
+          const fname = b.dataset.delFile;
+          if (!confirm(`确认删除这条记录？\n${fname}`)) return;
+          const resp = await apiPost("/api/recordings/delete", { filename: fname });
+          if (resp.ok) {
+            showToast("已删除记录");
+            refreshHub();
+          }
+        });
+      });
+    }
+
+    // Metadata summary
+    if (appConfig) {
+      const nLux = appConfig.ambient?.Normal?.measured_lux;
+      const lLux = appConfig.ambient?.Low?.measured_lux;
+      $("hub-lux-normal").textContent = nLux != null ? `${nLux} lux` : "未测";
+      $("hub-lux-low").textContent = lLux != null ? `${lLux} lux` : "未测";
+      const rows = appConfig.grayscale_calibration || [];
+      const filledGray = rows.filter((r) => r.luminance_cdm2 != null).length;
+      $("hub-gray-status").textContent = filledGray >= 16 ? "已完成 (16/16)" : `已测 ${filledGray}/16 档`;
+
+      const row255 = rows.find((r) => r.gray === 255);
+      const whiteNits = row255?.luminance_cdm2 ?? appConfig.monitor_meta?.white_luminance_cdm2 ?? null;
+      $("hub-white-nits").textContent = whiteNits != null ? `${Number(whiteNits).toFixed(1)} cd/m²` : "未测";
+
+      $("meta-vp-fw").value = appConfig.devices_meta?.["Vision Pro"]?.firmware || "";
+      $("meta-q3-fw").value = appConfig.devices_meta?.["Quest 3"]?.firmware || "";
+      $("meta-pico-fw").value = appConfig.devices_meta?.["Pico Space Pro"]?.firmware || "";
+      $("meta-monitor").value = appConfig.monitor_meta?.model || "";
+      $("meta-monitor-pct").value = appConfig.monitor_meta?.brightness_setting || "";
+      $("meta-monitor-nits").value = whiteNits != null ? Number(whiteNits).toFixed(1) : "";
+    }
+  }
+
+  $("btn-refresh-hub").addEventListener("click", refreshHub);
+
+  $("btn-save-meta").addEventListener("click", async () => {
+    appConfig.devices_meta = appConfig.devices_meta || {};
+    appConfig.devices_meta["Vision Pro"] = { ...(appConfig.devices_meta["Vision Pro"] || {}), firmware: $("meta-vp-fw").value.trim() };
+    appConfig.devices_meta["Quest 3"] = { ...(appConfig.devices_meta["Quest 3"] || {}), firmware: $("meta-q3-fw").value.trim() };
+    appConfig.devices_meta["Pico Space Pro"] = { ...(appConfig.devices_meta["Pico Space Pro"] || {}), firmware: $("meta-pico-fw").value.trim() };
+    const nitsRaw = $("meta-monitor-nits").value.trim();
+    const nitsVal = nitsRaw === "" ? null : Number(nitsRaw);
+    appConfig.monitor_meta = {
+      ...(appConfig.monitor_meta || {}),
+      model: $("meta-monitor").value.trim(),
+      brightness_setting: $("meta-monitor-pct").value.trim(),
+      white_luminance_cdm2: nitsVal,
+    };
+    // Sync white peak luminance to Grayscale RGB 255 if entered
+    const row255 = (appConfig.grayscale_calibration || []).find((r) => r.gray === 255);
+    if (row255 && nitsVal != null && !isNaN(nitsVal)) {
+      row255.luminance_cdm2 = nitsVal;
+    }
+    await apiPost("/api/config", {
+      devices_meta: appConfig.devices_meta,
+      monitor_meta: appConfig.monitor_meta,
+      grayscale_calibration: appConfig.grayscale_calibration,
+    });
+    refreshHub();
+    showToast("设备与显示器元数据（含白场亮度）已保存");
+  });
+
+  $("btn-measure-white-nits").addEventListener("click", () => {
+    const idx255 = (appConfig.grayscale_calibration || []).findIndex((r) => r.gray === 255);
+    if (idx255 >= 0) runMeterSweep([idx255]);
+  });
+
+  async function detectCurrentDisplay(forceFill = false) {
+    const cx = Math.round((window.screenX ?? window.screenLeft ?? 0) + (window.outerWidth || window.innerWidth) / 2);
+    const cy = Math.round((window.screenY ?? window.screenTop ?? 0) + (window.outerHeight || window.innerHeight) / 2);
+    const res = await apiGet(`/api/displays?cx=${cx}&cy=${cy}`);
+    if (!res.ok || !res.current) return;
+    const d = res.current;
+    const sizeStr = d.width_cm && d.height_cm ? ` · EDID 面板尺寸 ${d.width_cm}×${d.height_cm} cm` : "";
+    const hint = $("detected-display-hint");
+    if (hint) {
+      hint.textContent = `当前网页所在屏幕：${d.label}${sizeStr}（如厂商 EDID 未写入零售后缀，可直接在上方输入框手工修改）`;
+    }
+    const existing = (appConfig?.monitor_meta?.model || "").trim();
+    if (forceFill || !existing) {
+      $("meta-monitor").value = d.label;
+      appConfig.monitor_meta = { ...(appConfig.monitor_meta || {}), model: d.label };
+      await apiPost("/api/config", { monitor_meta: appConfig.monitor_meta });
+      if (forceFill) showToast(`已识别当前屏幕：${d.label}`);
+    }
+  }
+
+  $("btn-detect-display").addEventListener("click", () => detectCurrentDisplay(true));
+
+  $("btn-run-analyze").addEventListener("click", async () => {
+    const out = $("analyze-output");
+    out.style.display = "block";
+    out.innerHTML = `<span class="muted">正在运行 analyze.py 生成报告与对比图...</span>`;
+    const res = await apiPost("/api/analyze", {});
+    if (res.ok) {
+      out.innerHTML = `<b>分析完成！</b> 输出目录：<code>${res.results_dir}</code><pre style="white-space:pre-wrap; font-size:12px; margin:8px 0 0;">${res.stdout || ""}</pre>`;
+      showToast("对比报告与图表已生成");
+    } else {
+      out.innerHTML = `<b style="color:var(--danger);">分析失败</b><pre style="white-space:pre-wrap; font-size:12px;">${res.stderr || res.error || ""}</pre>`;
+    }
+  });
+
+  // ---------- Calibration Tab ----------
+  function renderCalibrationUI() {
+    if (!appConfig) return;
+    $("cal-spotread-path").value = appConfig.spotread_path || "";
+    $("cal-display-flag").value = appConfig.display_mode_flag || "l";
+
+    $("lux-normal-input").value = appConfig.ambient?.Normal?.measured_lux ?? "";
+    $("cct-normal-input").value = appConfig.ambient?.Normal?.cct_k ?? "";
+    $("lux-low-input").value = appConfig.ambient?.Low?.measured_lux ?? "";
+    $("cct-low-input").value = appConfig.ambient?.Low?.cct_k ?? "";
+
+    const px = Number(appConfig.va_calibrated_e_px || 91);
+    updateVACalPreview(px);
+    renderGrayscaleTable();
+    renderGrayscaleChart();
+  }
+
+  function updateVACalPreview(px) {
+    const clamped = Math.max(20, Math.min(350, Number(px)));
+    $("cal-e-slider").value = clamped;
+    $("cal-e-px-input").value = clamped;
+    const svg = $("cal-e-svg");
+    svg.setAttribute("width", clamped);
+    svg.setAttribute("height", clamped);
+    const dpr = window.devicePixelRatio || 1;
+    $("cal-dpr").textContent = dpr.toFixed(2);
+    const physPx = clamped * dpr;
+    const vaAt00 = computeVisualAcuity(clamped * 0.0606, clamped, 0.024, 1.0);
+    $("cal-e-info").textContent = `当前 E 高度 = ${clamped.toFixed(1)} CSS px（物理像素 ${physPx.toFixed(1)} px），对应 1.00 m 观距下 2.40 cm 标靶；VA=1.0 (logMAR=0) 对应约 ${(clamped * 0.0606 * dpr).toFixed(1)} 个物理像素。`;
+  }
+
+  $("cal-e-slider").addEventListener("input", (e) => updateVACalPreview(e.target.value));
+  $("cal-e-px-input").addEventListener("input", (e) => updateVACalPreview(e.target.value));
+  $("cal-e-minus").addEventListener("click", () => updateVACalPreview(Number($("cal-e-px-input").value) - 0.5));
+  $("cal-e-plus").addEventListener("click", () => updateVACalPreview(Number($("cal-e-px-input").value) + 0.5));
+
+  $("btn-save-va-cal").addEventListener("click", async () => {
+    const px = Number($("cal-e-px-input").value);
+    appConfig.va_calibrated_e_px = px;
+    await apiPost("/api/config", { va_calibrated_e_px: px });
+    showToast(`VA 尺寸校准已保存（2.40 cm = ${px} CSS px）`);
+  });
+
+  $("btn-check-meter").addEventListener("click", checkMeterStatus);
+  $("btn-save-spotread").addEventListener("click", async () => {
+    appConfig.spotread_path = $("cal-spotread-path").value.trim();
+    appConfig.display_mode_flag = $("cal-display-flag").value;
+    await apiPost("/api/config", {
+      spotread_path: appConfig.spotread_path,
+      display_mode_flag: appConfig.display_mode_flag,
+    });
+    await checkMeterStatus();
+    showToast("spotread 配置已保存");
+  });
+
+  async function measureAmbient(lightKey) {
+    const msg = $("ambient-meter-msg");
+    msg.textContent = `正在调用 i1Display Pro 测量 ${lightKey} 环境照度...（请确保已扣上柔光罩）`;
+    const res = await apiPost("/api/meter/read", {
+      mode: "ambient",
+      spotread_path: $("cal-spotread-path").value.trim(),
+    });
+    if (!res.ok) {
+      msg.textContent = `测量失败：${res.error}`;
+      showToast(res.error, 4000);
+      return;
+    }
+    const prefix = lightKey === "Normal" ? "normal" : "low";
+    $(`lux-${prefix}-input`).value = res.lux.toFixed(1);
+    if (res.cct_k != null) $(`cct-${prefix}-input`).value = Math.round(res.cct_k);
+    appConfig.ambient[lightKey] = {
+      ...appConfig.ambient[lightKey],
+      measured_lux: Number(res.lux.toFixed(1)),
+      cct_k: res.cct_k,
+      timestamp: new Date().toISOString(),
+    };
+    await apiPost("/api/config", { ambient: appConfig.ambient });
+    syncLightSelectors();
+    msg.textContent = `${lightKey} 测量成功：${res.lux.toFixed(1)} lux${res.cct_k ? ` · ${Math.round(res.cct_k)} K` : ""}`;
+    showToast(`${lightKey} 照度已自动填入：${res.lux.toFixed(1)} lux`);
+  }
+
+  $("btn-read-lux-normal").addEventListener("click", () => measureAmbient("Normal"));
+  $("btn-read-lux-low").addEventListener("click", () => measureAmbient("Low"));
+
+  $("btn-save-ambient").addEventListener("click", async () => {
+    const parseOpt = (v) => (v === "" ? null : Number(v));
+    appConfig.ambient.Normal.measured_lux = parseOpt($("lux-normal-input").value);
+    appConfig.ambient.Normal.cct_k = parseOpt($("cct-normal-input").value);
+    appConfig.ambient.Low.measured_lux = parseOpt($("lux-low-input").value);
+    appConfig.ambient.Low.cct_k = parseOpt($("cct-low-input").value);
+    await apiPost("/api/config", { ambient: appConfig.ambient });
+    syncLightSelectors();
+    showToast("环境照度已保存，各测试页标签已更新");
+  });
+
+  function renderGrayscaleTable() {
+    const tbody = $("gray-cal-tbody");
+    const rows = appConfig.grayscale_calibration || [];
+    const bgRow = rows.find((r) => r.gray === 255);
+    const lBg = bgRow && bgRow.luminance_cdm2 != null ? Number(bgRow.luminance_cdm2) : null;
+
+    tbody.innerHTML = rows
+      .map((r, idx) => {
+        const g = r.gray;
+        const lum = r.luminance_cdm2;
+        let weberStr = "—";
+        let logCsStr = "—";
+        if (lBg && lBg > 0 && lum != null && lum !== "") {
+          const w = Math.max(0, (lBg - Number(lum)) / lBg);
+          weberStr = w.toFixed(4);
+          logCsStr = w > 1e-9 ? Math.log10(1 / w).toFixed(3) : "∞";
+        }
+        return `<tr>
+          <td><span class="swatch" style="background:rgb(${g},${g},${g});"></span></td>
+          <td><b>${g}</b></td>
+          <td>${Number(r.virtual_contrast).toFixed(4)}</td>
+          <td><input type="number" step="0.01" data-gray-idx="${idx}" value="${lum ?? ""}" style="width:92px;" placeholder="cd/m²" /></td>
+          <td>${weberStr}</td>
+          <td><b>${logCsStr}</b></td>
+          <td><button class="btn btn-sm" data-measure-idx="${idx}">单测</button></td>
+        </tr>`;
+      })
+      .join("");
+
+    tbody.querySelectorAll("input[data-gray-idx]").forEach((inp) => {
+      inp.addEventListener("change", () => {
+        const i = Number(inp.dataset.grayIdx);
+        const val = inp.value === "" ? null : Number(inp.value);
+        appConfig.grayscale_calibration[i].luminance_cdm2 = val;
+        if (appConfig.grayscale_calibration[i].gray === 255) {
+          appConfig.monitor_meta = { ...(appConfig.monitor_meta || {}), white_luminance_cdm2: val };
+        }
+        renderGrayscaleTable();
+        renderGrayscaleChart();
+      });
+    });
+
+    tbody.querySelectorAll("button[data-measure-idx]").forEach((btn) => {
+      btn.addEventListener("click", () => runMeterSweep([Number(btn.dataset.measureIdx)]));
+    });
+  }
+
+  function renderGrayscaleChart() {
+    const svg = $("gray-cal-chart");
+    const rows = (appConfig.grayscale_calibration || []).filter((r) => r.luminance_cdm2 != null);
+    if (rows.length < 2) {
+      svg.innerHTML = `<text x="260" y="150" text-anchor="middle" fill="#94a3b8" font-size="14">尚未采集灰阶亮度（完成至少 2 档后自动绘制标定曲线）</text>`;
+      return;
+    }
+    const pts = rows
+      .map((r) => ({ vc: Number(r.virtual_contrast), lum: Number(r.luminance_cdm2) }))
+      .sort((a, b) => a.vc - b.vc);
+    const maxLum = Math.max(...pts.map((p) => p.lum), 1);
+
+    const padL = 52, padR = 24, padT = 20, padB = 42;
+    const W = 520 - padL - padR;
+    const H = 300 - padT - padB;
+    const xOf = (vc) => padL + vc * W;
+    const yOf = (lum) => padT + H - (lum / maxLum) * H;
+
+    const poly = pts.map((p) => `${xOf(p.vc).toFixed(1)},${yOf(p.lum).toFixed(1)}`).join(" ");
+    const circles = pts
+      .map((p) => `<circle cx="${xOf(p.vc).toFixed(1)}" cy="${yOf(p.lum).toFixed(1)}" r="3.5" fill="#2563eb" />`)
+      .join("");
+
+    svg.innerHTML = `
+      <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + H}" stroke="#cbd5e1" />
+      <line x1="${padL}" y1="${padT + H}" x2="${padL + W}" y2="${padT + H}" stroke="#cbd5e1" />
+      <text x="${padL - 8}" y="${padT + 5}" text-anchor="end" font-size="11" fill="#64748b">${maxLum.toFixed(0)} cd/m²</text>
+      <text x="${padL - 8}" y="${padT + H}" text-anchor="end" font-size="11" fill="#64748b">0</text>
+      <text x="${padL}" y="${padT + H + 18}" text-anchor="start" font-size="11" fill="#64748b">0.0 (白 RGB 255)</text>
+      <text x="${padL + W}" y="${padT + H + 18}" text-anchor="end" font-size="11" fill="#64748b">1.0 (黑 RGB 0)</text>
+      <text x="${padL + W / 2}" y="292" text-anchor="middle" font-size="12" fill="#475569">Virtual Contrast (1 - RGB/255)</text>
+      <polyline fill="none" stroke="#2563eb" stroke-width="2" points="${poly}" />
+      ${circles}
+    `;
+  }
+
+  async function runMeterSweep(indices) {
+    const overlay = $("meter-overlay");
+    const patch = $("meter-patch-box");
+    const status = $("meter-overlay-text");
+    sweepAbortFlag = false;
+    overlay.classList.add("open");
+
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const srPath = $("cal-spotread-path").value.trim();
+    const dispFlag = $("cal-display-flag").value;
+
+    // Initial countdown if full sweep so user can verify probe placement
+    if (indices.length > 1) {
+      patch.style.background = "rgb(255,255,255)";
+      for (let s = 3; s >= 1; s--) {
+        if (sweepAbortFlag) break;
+        status.textContent = `请确认 i1Display Pro 柔光罩已拨开并紧贴中央色块，${s} 秒后开始自动连测 (${indices.length} 档)...`;
+        await sleep(1000);
+      }
+    }
+
+    let okCount = 0;
+    for (let k = 0; k < indices.length; k++) {
+      if (sweepAbortFlag) break;
+      const idx = indices[k];
+      const row = appConfig.grayscale_calibration[idx];
+      const g = row.gray;
+      patch.style.background = `rgb(${g},${g},${g})`;
+      status.textContent = `[${k + 1}/${indices.length}] 正在测量 RGB ${g} (Virtual Contrast ${row.virtual_contrast})...`;
+      await sleep(400); // wait for LCD pixel response settle
+
+      const res = await apiPost("/api/meter/read", {
+        mode: "emissive",
+        spotread_path: srPath,
+        display_mode_flag: dispFlag,
+      });
+      if (!res.ok) {
+        status.textContent = `测量失败：${res.error}`;
+        showToast(res.error, 4500);
+        await sleep(1800);
+        break;
+      }
+      row.luminance_cdm2 = Number(res.luminance_cdm2.toFixed(3));
+      row.cct_k = res.cct_k;
+      okCount++;
+      status.textContent = `[${k + 1}/${indices.length}] RGB ${g} = ${row.luminance_cdm2} cd/m²`;
+    }
+
+    overlay.classList.remove("open");
+    if (okCount > 0) {
+      const row255 = (appConfig.grayscale_calibration || []).find((r) => r.gray === 255);
+      if (row255 && row255.luminance_cdm2 != null) {
+        appConfig.monitor_meta = {
+          ...(appConfig.monitor_meta || {}),
+          white_luminance_cdm2: row255.luminance_cdm2,
+        };
+      }
+      await apiPost("/api/config", {
+        grayscale_calibration: appConfig.grayscale_calibration,
+        monitor_meta: appConfig.monitor_meta,
+      });
+      renderGrayscaleTable();
+      renderGrayscaleChart();
+      refreshHub();
+      showToast(`已完成 ${okCount}/${indices.length} 档灰阶亮度自动测量并同步白场亮度！`);
+    }
+  }
+
+  $("btn-abort-sweep").addEventListener("click", () => {
+    sweepAbortFlag = true;
+    $("meter-overlay-text").textContent = "正在中止（等待当前单次读数返回）...";
+  });
+
+  $("btn-auto-sweep").addEventListener("click", () => {
+    const allIdx = (appConfig.grayscale_calibration || []).map((_, i) => i);
+    runMeterSweep(allIdx);
+  });
+
+  $("btn-save-gray-cal").addEventListener("click", async () => {
+    const row255 = (appConfig.grayscale_calibration || []).find((r) => r.gray === 255);
+    if (row255 && row255.luminance_cdm2 != null) {
+      appConfig.monitor_meta = {
+        ...(appConfig.monitor_meta || {}),
+        white_luminance_cdm2: row255.luminance_cdm2,
+      };
+    }
+    await apiPost("/api/config", {
+      grayscale_calibration: appConfig.grayscale_calibration,
+      monitor_meta: appConfig.monitor_meta,
+    });
+    refreshHub();
+    showToast("灰阶亮度标定表与白场亮度已保存");
+  });
+
+  // ---------- TEST 1: VISUAL ACUITY (Tumbling E) ----------
+  const vaState = {
+    active: false,
+    minScale: 0,
+    maxScale: 2,
+    currentScale: 1,
+    correctStreak: 0,
+    currentDir: 1, // 1=right, 2=down, 3=left, 4=up
+    lastTimeMs: 0,
+    trials: [],
+    calibratedPx: 91,
+    eyeDistM: 1.0,
+    device: "eyes",
+    light: "Normal",
+  };
+
+  const DIR_NAMES = { 1: "right", 2: "down", 3: "left", 4: "up" };
+  const KEY_TO_DIR = { ArrowRight: 1, ArrowDown: 2, ArrowLeft: 3, ArrowUp: 4 };
+
+  function renderVAStimulus() {
+    const px = Math.max(0.5, vaState.currentScale * vaState.calibratedPx);
+    const svg = $("va-e-svg");
+    svg.setAttribute("width", px.toFixed(3));
+    svg.setAttribute("height", px.toFixed(3));
+    const deg = (vaState.currentDir - 1) * 90;
+    svg.style.transform = `rotate(${deg}deg)`;
+    const metrics = computeVisualAcuity(px, vaState.calibratedPx, 0.024, vaState.eyeDistM);
+    $("va-hud-right").textContent = `连续正确 ${vaState.correctStreak}/8 · 当前范围 [${vaState.minScale.toFixed(4)}, ${vaState.maxScale.toFixed(4)}] · 试次 ${vaState.trials.length}`;
+    $("va-hud-bottom").textContent = `按方向键 ↑ ↓ ← → 作答 · 当前 logMAR ≈ ${metrics.logMAR.toFixed(3)}`;
+  }
+
+  function nextVARandomDir() {
+    vaState.currentDir = 1 + Math.floor(Math.random() * 4);
+    renderVAStimulus();
+  }
+
+  function startVATest() {
+    vaState.active = true;
+    vaState.calibratedPx = Number(appConfig.va_calibrated_e_px || 91);
+    vaState.eyeDistM = Number($("va-distance").value || 1.0);
+    vaState.device = $("va-device").value;
+    vaState.light = $("va-light").value;
+    vaState.minScale = 0;
+    vaState.maxScale = 2.0;
+    vaState.currentScale = 1.0;
+    vaState.correctStreak = 0;
+    vaState.trials = [];
+    vaState.lastTimeMs = performance.now();
+
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    $("va-hud-left").textContent = `VA · ${formatLightLabel(vaState.light, false)} · ${vaState.device} · ${vaState.eyeDistM}m`;
+    $("va-stage").classList.add("open");
+    enterFullscreen();
+    nextVARandomDir();
+  }
+
+  async function finishVATest(aborted = false) {
+    vaState.active = false;
+    $("va-stage").classList.remove("open");
+    exitFullscreenIfAny();
+    if (aborted) {
+      showToast("已中止 VA 测试（未保存）");
+      return;
+    }
+    const finalPx = Math.max(0.5, vaState.currentScale * vaState.calibratedPx);
+    const finalMetrics = computeVisualAcuity(finalPx, vaState.calibratedPx, 0.024, vaState.eyeDistM);
+    const res = await apiPost("/api/recordings/save", {
+      test_type: "VA",
+      participant_id: appConfig.participant_id || "1",
+      device: vaState.device,
+      light: vaState.light,
+      trials: vaState.trials,
+      final_va: finalMetrics.vaDecimal,
+      final_logmar: finalMetrics.logMAR,
+    });
+    const box = $("va-last-result");
+    box.style.display = "block";
+    box.innerHTML = `
+      <b>VA 测试完成并已保存：</b><code>${res.filename}</code>
+      <div class="result-kpi">
+        <div class="kpi-item"><span class="kpi-label">logMAR（越低越好）</span><span class="kpi-val">${finalMetrics.logMAR.toFixed(3)}</span></div>
+        <div class="kpi-item"><span class="kpi-label">Decimal VA</span><span class="kpi-val">${finalMetrics.vaDecimal.toFixed(3)}</span></div>
+        <div class="kpi-item"><span class="kpi-label">Snellen 等效</span><span class="kpi-val">20/${Math.round(20 / finalMetrics.vaDecimal)}</span></div>
+        <div class="kpi-item"><span class="kpi-label">最小可辨 E 高</span><span class="kpi-val">${finalMetrics.physicalHeightMm.toFixed(2)} mm</span></div>
+        <div class="kpi-item"><span class="kpi-label">总试次</span><span class="kpi-val">${vaState.trials.length}</span></div>
+      </div>`;
+    showToast(`VA 保存成功：logMAR = ${finalMetrics.logMAR.toFixed(3)}`);
+  }
+
+  $("btn-va-start").addEventListener("click", startVATest);
+  $("btn-va-abort").addEventListener("click", () => finishVATest(true));
+
+  // ---------- TEST 1B: DYNAMIC VISUAL ACUITY (DVA — Motion Blur / Smearing) ----------
+  const dvaState = {
+    active: false,
+    minScale: 0,
+    maxScale: 2,
+    currentScale: 1,
+    correctStreak: 0,
+    streakTarget: 8,
+    currentDir: 1,
+    lastTimeMs: 0,
+    trials: [],
+    calibratedPx: 91,
+    eyeDistM: 1.0,
+    speedDegS: 15,
+    speedPxS: 990,
+    posX: 0,
+    moveDir: 1, // +1 left->right, -1 right->left
+    rafId: null,
+    lastFrameTs: 0,
+    device: "eyes",
+    light: "Normal",
+  };
+
+  function renderDVAStimulus() {
+    const px = Math.max(0.5, dvaState.currentScale * dvaState.calibratedPx);
+    const svg = $("dva-e-svg");
+    svg.setAttribute("width", px.toFixed(3));
+    svg.setAttribute("height", px.toFixed(3));
+    const deg = (dvaState.currentDir - 1) * 90;
+    svg.style.transform = `rotate(${deg}deg)`;
+    const metrics = computeVisualAcuity(px, dvaState.calibratedPx, 0.024, dvaState.eyeDistM);
+    $("dva-hud-right").textContent = `连续正确 ${dvaState.correctStreak}/${dvaState.streakTarget} · 速度 ${dvaState.speedDegS}°/s · 试次 ${dvaState.trials.length}`;
+    $("dva-hud-bottom").textContent = `追视移动的 E 并按 ↑ ↓ ← → · 当前动态 logMAR ≈ ${metrics.logMAR.toFixed(3)}`;
+  }
+
+  function nextDVARandomDir() {
+    dvaState.currentDir = 1 + Math.floor(Math.random() * 4);
+    // Alternate travel direction each trial so there is no directional gaze bias
+    dvaState.moveDir = Math.random() < 0.5 ? 1 : -1;
+    const ap = $("dva-track-aperture");
+    const w = ap ? ap.clientWidth : window.innerWidth * 0.72;
+    const px = Math.max(0.5, dvaState.currentScale * dvaState.calibratedPx);
+    dvaState.posX = dvaState.moveDir > 0 ? -px : w;
+    renderDVAStimulus();
+  }
+
+  function dvaAnimationLoop(ts) {
+    if (!dvaState.active) return;
+    if (!dvaState.lastFrameTs) dvaState.lastFrameTs = ts;
+    const dt = Math.min(0.05, (ts - dvaState.lastFrameTs) / 1000);
+    dvaState.lastFrameTs = ts;
+
+    const ap = $("dva-track-aperture");
+    const w = ap ? ap.clientWidth : window.innerWidth * 0.72;
+    const px = Math.max(0.5, dvaState.currentScale * dvaState.calibratedPx);
+
+    dvaState.posX += dvaState.moveDir * dvaState.speedPxS * dt;
+    // Constant-velocity seamless wrap-around (zero edge deceleration)
+    if (dvaState.moveDir > 0 && dvaState.posX > w + px * 0.25) {
+      dvaState.posX = -px;
+    } else if (dvaState.moveDir < 0 && dvaState.posX < -px * 1.25) {
+      dvaState.posX = w;
+    }
+
+    const carrier = $("dva-e-carrier");
+    if (carrier) {
+      carrier.style.transform = `translate3d(${dvaState.posX.toFixed(2)}px, -50%, 0)`;
+    }
+    dvaState.rafId = requestAnimationFrame(dvaAnimationLoop);
+  }
+
+  function startDVATest() {
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    dvaState.active = true;
+    dvaState.calibratedPx = Number(appConfig.va_calibrated_e_px || 91);
+    dvaState.eyeDistM = Number($("dva-distance").value || 1.0);
+    dvaState.speedDegS = Number($("dva-speed").value || 15);
+    dvaState.streakTarget = Number($("dva-streak").value || 8);
+    dvaState.device = $("dva-device").value;
+    dvaState.light = $("dva-light").value;
+    dvaState.minScale = 0;
+    dvaState.maxScale = 2.0;
+    dvaState.currentScale = 1.0;
+    dvaState.correctStreak = 0;
+    dvaState.trials = [];
+    dvaState.lastTimeMs = performance.now();
+    dvaState.lastFrameTs = 0;
+
+    // Exact calibrated physical speed: v_m_s = d * (omega * pi/180), converted to CSS px/s
+    const linearMPerS = dvaState.eyeDistM * (dvaState.speedDegS * Math.PI / 180.0);
+    const metersPerPx = 0.024 / dvaState.calibratedPx;
+    dvaState.speedPxS = linearMPerS / metersPerPx;
+
+    $("dva-hud-left").textContent = `DVA · ${formatLightLabel(dvaState.light, false)} · ${dvaState.device} · ${dvaState.speedDegS}°/s (${(linearMPerS * 100).toFixed(1)} cm/s)`;
+    $("dva-stage").classList.add("open");
+    enterFullscreen();
+    nextDVARandomDir();
+    cancelAnimationFrame(dvaState.rafId);
+    dvaState.rafId = requestAnimationFrame(dvaAnimationLoop);
+  }
+
+  async function finishDVATest(aborted = false) {
+    dvaState.active = false;
+    cancelAnimationFrame(dvaState.rafId);
+    $("dva-stage").classList.remove("open");
+    exitFullscreenIfAny();
+    if (aborted) {
+      showToast("已中止动态 VA 测试（未保存）");
+      return;
+    }
+    const finalPx = Math.max(0.5, dvaState.currentScale * dvaState.calibratedPx);
+    const finalMetrics = computeVisualAcuity(finalPx, dvaState.calibratedPx, 0.024, dvaState.eyeDistM);
+    const res = await apiPost("/api/recordings/save", {
+      test_type: "DVA",
+      participant_id: appConfig.participant_id || "1",
+      device: dvaState.device,
+      light: dvaState.light,
+      speed_deg_s: dvaState.speedDegS,
+      trials: dvaState.trials,
+      final_va: finalMetrics.vaDecimal,
+      final_logmar: finalMetrics.logMAR,
+    });
+
+    // Compare against Static VA median for the same (light, device) if available
+    let deltaHtml = `<div class="kpi-item"><span class="kpi-label">运动模糊损耗 Δ (vs 静态VA)</span><span class="kpi-val">—</span></div>`;
+    const staticArr = lastSummaryData?.counts?.[dvaState.light]?.[dvaState.device]?.VA || [];
+    if (staticArr.length > 0) {
+      const sVals = staticArr.map((x) => x.value).filter((v) => !isNaN(v)).sort((a, b) => a - b);
+      if (sVals.length) {
+        const sMed = sVals[Math.floor(sVals.length / 2)];
+        const delta = finalMetrics.logMAR - sMed;
+        deltaHtml = `<div class="kpi-item"><span class="kpi-label">运动模糊损耗 Δ (vs 静态VA)</span><span class="kpi-val">${delta >= 0 ? "+" : ""}${delta.toFixed(3)}</span></div>`;
+      }
+    }
+
+    const box = $("dva-last-result");
+    box.style.display = "block";
+    box.innerHTML = `
+      <b>动态视敏度 (DVA) 测试完成并已保存：</b><code>${res.filename}</code>
+      <div class="result-kpi">
+        <div class="kpi-item"><span class="kpi-label">动态 logMAR（越低越好）</span><span class="kpi-val">${finalMetrics.logMAR.toFixed(3)}</span></div>
+        <div class="kpi-item"><span class="kpi-label">等效动态视力</span><span class="kpi-val">${finalMetrics.vaDecimal.toFixed(2)}</span></div>
+        ${deltaHtml}
+        <div class="kpi-item"><span class="kpi-label">角速度</span><span class="kpi-val">${dvaState.speedDegS} °/s</span></div>
+        <div class="kpi-item"><span class="kpi-label">总试次</span><span class="kpi-val">${dvaState.trials.length}</span></div>
+      </div>`;
+    showToast(`DVA 保存成功：动态 logMAR = ${finalMetrics.logMAR.toFixed(3)}`);
+  }
+
+  $("btn-dva-start").addEventListener("click", startDVATest);
+  $("btn-dva-abort").addEventListener("click", () => finishDVATest(true));
+
+  // ---------- TEST 2: CONTRAST SENSITIVITY (Pelli-Robson) ----------
+  const csState = {
+    active: false,
+    minC: 0,
+    maxC: 1.0,
+    currentC: 1.0,
+    floorStrikes: 0,
+    firstLetter: "A",
+    secondLetter: "B",
+    typed: "",
+    confirmMode: true,
+    lastTimeMs: 0,
+    trials: [],
+    device: "eyes",
+    light: "Normal",
+  };
+
+  function generateCSLetters() {
+    const a = String.fromCharCode(65 + Math.floor(Math.random() * 26));
+    let b = a;
+    while (b === a) {
+      b = String.fromCharCode(65 + Math.floor(Math.random() * 26));
+    }
+    csState.firstLetter = a;
+    csState.secondLetter = b;
+    csState.typed = "";
+    renderCSStimulus();
+  }
+
+  function renderCSStimulus() {
+    const el = $("cs-letters");
+    // Scale letter height relative to calibrated 2.4 cm E -> ~4.9 cm standard Pelli-Robson height
+    const calPx = Number(appConfig.va_calibrated_e_px || 91);
+    const fontPx = Math.round(calPx * (4.9 / 2.4));
+    el.style.fontSize = `${fontPx}px`;
+    const g = Math.max(0, Math.min(255, Math.round(255 * (1 - csState.currentC))));
+    el.style.color = `rgb(${g},${g},${g})`;
+    el.textContent = `${csState.firstLetter} ${csState.secondLetter}`;
+
+    $("cs-input-echo").textContent = `${csState.typed[0] || "_"} ${csState.typed[1] || "_"}`;
+    $("cs-hud-right").textContent = `对比度 ${csState.currentC.toFixed(4)} (RGB ${g}) · 试次 ${csState.trials.length}`;
+    $("cs-hud-hint").textContent = csState.confirmMode
+      ? "输入 2 个字母后按 Enter / Space 提交（Backspace 修改）；若看不清，直接按 Space 跳过进入下一级"
+      : "即时模式：敲满 2 个字母立即提交；若看不清，直接按 Space 跳过进入下一级";
+  }
+
+  function startCSTest() {
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    csState.active = true;
+    csState.minC = 0;
+    csState.maxC = 1.0;
+    csState.currentC = 1.0;
+    csState.floorStrikes = 0;
+    csState.trials = [];
+    csState.typed = "";
+    csState.device = $("cs-device").value;
+    csState.light = $("cs-light").value;
+    csState.confirmMode = $("cs-confirm-mode").value === "confirm";
+    csState.lastTimeMs = performance.now();
+
+    $("cs-hud-left").textContent = `CS · ${formatLightLabel(csState.light, false)} · ${csState.device} · 1.00m`;
+    $("cs-stage").classList.add("open");
+    enterFullscreen();
+    generateCSLetters();
+  }
+
+  function submitCSTrial(forcedSkip = false) {
+    const now = performance.now();
+    const interval = (now - csState.lastTimeMs) / 1000;
+    csState.lastTimeMs = now;
+
+    const correctLetters = csState.firstLetter + csState.secondLetter;
+    const pressedLetters = forcedSkip
+      ? (csState.typed.length > 0 ? `${csState.typed}-` : "SKIP")
+      : csState.typed;
+    const isCorrect = !forcedSkip && pressedLetters === correctLetters;
+
+    csState.trials.push({
+      timestamp: nowTimestamp24h(),
+      interval,
+      virtualContrast: csState.currentC,
+      minContrast: csState.minC,
+      maxContrast: csState.maxC,
+      correctLetters,
+      pressedLetters,
+      isCorrect,
+    });
+
+    // Special floor check: if user cannot read even pure black (contrast == 1.0) twice, floor at logCS = 0
+    if (!isCorrect && csState.currentC >= 0.9999) {
+      csState.floorStrikes++;
+      if (csState.floorStrikes >= 2) {
+        finishCSTest(false, true);
+        return;
+      }
+      generateCSLetters();
+      return;
+    }
+
+    if (isCorrect) {
+      csState.maxC = csState.currentC;
+    } else {
+      csState.minC = csState.currentC;
+    }
+
+    if (Math.abs(csState.maxC - csState.minC) < 0.0005) {
+      csState.currentC = (csState.maxC + csState.minC) / 2;
+      finishCSTest(false, false);
+    } else {
+      csState.currentC = (csState.maxC + csState.minC) / 2;
+      generateCSLetters();
+    }
+  }
+
+  async function finishCSTest(aborted = false, floored = false) {
+    csState.active = false;
+    $("cs-stage").classList.remove("open");
+    exitFullscreenIfAny();
+    if (aborted) {
+      showToast("已中止 CS 测试（未保存）");
+      return;
+    }
+
+    const res = await apiPost("/api/recordings/save", {
+      test_type: "CS",
+      participant_id: appConfig.participant_id || "1",
+      device: csState.device,
+      light: csState.light,
+      trials: csState.trials,
+      final_virtual_contrast: floored ? 1.0 : csState.currentC,
+      floored,
+    });
+
+    const s = res.summary || {};
+    const logCsText = s.logCS != null ? s.logCS.toFixed(3) : "未标定灰阶";
+    const weberText = s.weber_contrast != null ? s.weber_contrast.toFixed(4) : "—";
+    const virtLogCs = csState.currentC > 0 ? Math.log10(1 / csState.currentC).toFixed(3) : "0.000";
+
+    const box = $("cs-last-result");
+    box.style.display = "block";
+    box.innerHTML = `
+      <b>CS 测试完成并已保存：</b><code>${res.filename}</code>
+      <div class="result-kpi">
+        <div class="kpi-item"><span class="kpi-label">物理标定 logCS（越高越好）</span><span class="kpi-val">${logCsText}</span></div>
+        <div class="kpi-item"><span class="kpi-label">物理 Weber Contrast</span><span class="kpi-val">${weberText}</span></div>
+        <div class="kpi-item"><span class="kpi-label">Virtual Contrast</span><span class="kpi-val">${(floored ? 1.0 : csState.currentC).toFixed(4)}</span></div>
+        <div class="kpi-item"><span class="kpi-label">未标定 Virtual logCS</span><span class="kpi-val">${virtLogCs}</span></div>
+        <div class="kpi-item"><span class="kpi-label">总试次</span><span class="kpi-val">${csState.trials.length}</span></div>
+      </div>`;
+    showToast(`CS 保存成功：logCS = ${logCsText}`);
+  }
+
+  $("btn-cs-start").addEventListener("click", startCSTest);
+  $("btn-cs-abort").addEventListener("click", () => finishCSTest(true));
+
+  // ---------- Global Keyboard Handler for VA & CS ----------
+  window.addEventListener("keydown", (e) => {
+    if (vaState.active) {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        finishVATest(true);
+        return;
+      }
+      const pressedDir = KEY_TO_DIR[e.key];
+      if (!pressedDir) return;
+      e.preventDefault();
+
+      const now = performance.now();
+      const interval = (now - vaState.lastTimeMs) / 1000;
+      vaState.lastTimeMs = now;
+
+      const px = Math.max(0.5, vaState.currentScale * vaState.calibratedPx);
+      const metrics = computeVisualAcuity(px, vaState.calibratedPx, 0.024, vaState.eyeDistM);
+      const isCorrect = pressedDir === vaState.currentDir;
+
+      // Exact 8-down 1-up bisection logic from VisionTestE.cs (lines 325-346)
+      let shouldAdjust = false;
+      if (isCorrect) {
+        vaState.correctStreak++;
+        if (vaState.correctStreak >= 8) {
+          vaState.maxScale = vaState.currentScale;
+          vaState.correctStreak = 0;
+          shouldAdjust = true;
+        }
+      } else {
+        vaState.correctStreak = 0;
+        vaState.minScale = vaState.currentScale;
+        shouldAdjust = true;
+      }
+
+      vaState.trials.push({
+        timestamp: nowTimestamp24h(),
+        interval,
+        scale: vaState.currentScale,
+        minScale: vaState.minScale,
+        maxScale: vaState.maxScale,
+        widthPx: px,
+        heightPx: px,
+        correctButton: DIR_NAMES[vaState.currentDir],
+        pressedButton: DIR_NAMES[pressedDir],
+        isCorrect,
+        va: metrics.vaDecimal,
+        logMAR: metrics.logMAR,
+      });
+
+      if (shouldAdjust) {
+        vaState.currentScale = (vaState.minScale + vaState.maxScale) / 2;
+        if (Math.abs(vaState.maxScale - vaState.minScale) < 0.0005) {
+          finishVATest(false);
+          return;
+        }
+      }
+      nextVARandomDir();
+      return;
+    }
+
+    if (dvaState.active) {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        finishDVATest(true);
+        return;
+      }
+      const pressedDir = KEY_TO_DIR[e.key];
+      if (!pressedDir) return;
+      e.preventDefault();
+
+      const now = performance.now();
+      const interval = (now - dvaState.lastTimeMs) / 1000;
+      dvaState.lastTimeMs = now;
+
+      const px = Math.max(0.5, dvaState.currentScale * dvaState.calibratedPx);
+      const metrics = computeVisualAcuity(px, dvaState.calibratedPx, 0.024, dvaState.eyeDistM);
+      const isCorrect = pressedDir === dvaState.currentDir;
+
+      let shouldAdjust = false;
+      if (isCorrect) {
+        dvaState.correctStreak++;
+        if (dvaState.correctStreak >= dvaState.streakTarget) {
+          dvaState.maxScale = dvaState.currentScale;
+          dvaState.correctStreak = 0;
+          shouldAdjust = true;
+        }
+      } else {
+        dvaState.correctStreak = 0;
+        dvaState.minScale = dvaState.currentScale;
+        shouldAdjust = true;
+      }
+
+      dvaState.trials.push({
+        timestamp: nowTimestamp24h(),
+        interval,
+        scale: dvaState.currentScale,
+        minScale: dvaState.minScale,
+        maxScale: dvaState.maxScale,
+        widthPx: px,
+        heightPx: px,
+        correctButton: DIR_NAMES[dvaState.currentDir],
+        pressedButton: DIR_NAMES[pressedDir],
+        isCorrect,
+        va: metrics.vaDecimal,
+        logMAR: metrics.logMAR,
+      });
+
+      if (shouldAdjust) {
+        dvaState.currentScale = (dvaState.minScale + dvaState.maxScale) / 2;
+        if (Math.abs(dvaState.maxScale - dvaState.minScale) < 0.0005) {
+          finishDVATest(false);
+          return;
+        }
+      }
+      nextDVARandomDir();
+      return;
+    }
+
+    if (csState.active) {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        finishCSTest(true);
+        return;
+      }
+      if (e.key === "Backspace") {
+        e.preventDefault();
+        csState.typed = csState.typed.slice(0, -1);
+        renderCSStimulus();
+        return;
+      }
+      if (e.key === " ") {
+        e.preventDefault();
+        if (csState.confirmMode && csState.typed.length === 2) {
+          submitCSTrial(false);
+        } else if (csState.typed.length < 2) {
+          // User cannot distinguish the letters -> Space skips and counts as incorrect, advancing bisection
+          submitCSTrial(true);
+        }
+        return;
+      }
+      if (e.key === "Enter") {
+        e.preventDefault();
+        if (csState.confirmMode && csState.typed.length === 2) {
+          submitCSTrial(false);
+        }
+        return;
+      }
+      if (/^[a-zA-Z]$/.test(e.key)) {
+        e.preventDefault();
+        if (csState.typed.length < 2) {
+          csState.typed += e.key.toUpperCase();
+          renderCSStimulus();
+          if (!csState.confirmMode && csState.typed.length === 2) {
+            submitCSTrial();
+          }
+        }
+      }
+    }
+  });
+
+  // ---------- TEST 3: COLOR VISION (FM-100) ----------
+  const cvState = {
+    active: false,
+    rows: [[], [], [], []], // each row: array of 22 cap indices (1..88)
+    startMs: 0,
+    timerId: null,
+    selected: null, // { rowIdx, posIdx } for click-to-swap
+    dragSrc: null,  // { rowIdx, posIdx }
+    device: "eyes",
+    light: "Normal",
+  };
+
+  function shuffleMiddle(arr) {
+    const out = arr.slice();
+    for (let i = 1; i < out.length - 1; i++) {
+      const j = i + Math.floor(Math.random() * (out.length - 1 - i));
+      [out[i], out[j]] = [out[j], out[i]];
+    }
+    return out;
+  }
+
+  function computeRowError(row) {
+    // Exact formula matching GridGenerator.cs ComputeErrorScore (lines 289-314)
+    let err = 0;
+    for (let i = 1; i < row.length - 1; i++) {
+      err += Math.abs(row[i] - row[i - 1]) + Math.abs(row[i] - row[i + 1]) - 2;
+    }
+    return err;
+  }
+
+  function renderCVGrid() {
+    const container = $("cv-rows-container");
+    const rowLabels = [
+      "第 1 行 (红 → 黄 · Caps 1–22)",
+      "第 2 行 (黄 → 绿 · Caps 23–44)",
+      "第 3 行 (绿 → 蓝 · Caps 45–66)",
+      "第 4 行 (蓝 → 紫红 · Caps 67–88)",
+    ];
+
+    container.innerHTML = "";
+    cvState.rows.forEach((row, rowIdx) => {
+      const wrap = document.createElement("div");
+      wrap.className = "cv-row-wrap";
+
+      const label = document.createElement("div");
+      label.className = "cv-row-label";
+      label.textContent = rowLabels[rowIdx];
+      wrap.appendChild(label);
+
+      const rowEl = document.createElement("div");
+      rowEl.className = "cv-row";
+
+      row.forEach((capId, posIdx) => {
+        const isLocked = posIdx === 0 || posIdx === row.length - 1;
+        const cap = document.createElement("div");
+        cap.className = "cv-cap" + (isLocked ? " locked" : "");
+        cap.style.backgroundColor = fmColors[String(capId)];
+
+        if (cvState.selected && cvState.selected.rowIdx === rowIdx && cvState.selected.posIdx === posIdx) {
+          cap.classList.add("selected");
+        }
+
+        if (!isLocked) {
+          cap.draggable = true;
+          cap.addEventListener("dragstart", (e) => {
+            cvState.dragSrc = { rowIdx, posIdx };
+            e.dataTransfer.effectAllowed = "move";
+            e.dataTransfer.setData("text/plain", `${rowIdx}:${posIdx}`);
+          });
+          cap.addEventListener("dragover", (e) => {
+            if (cvState.dragSrc && cvState.dragSrc.rowIdx === rowIdx) {
+              e.preventDefault();
+              cap.classList.add("drag-over");
+            }
+          });
+          cap.addEventListener("dragleave", () => cap.classList.remove("drag-over"));
+          cap.addEventListener("drop", (e) => {
+            e.preventDefault();
+            cap.classList.remove("drag-over");
+            if (!cvState.dragSrc || cvState.dragSrc.rowIdx !== rowIdx) return;
+            const from = cvState.dragSrc.posIdx;
+            const to = posIdx;
+            if (from !== to) {
+              const r = cvState.rows[rowIdx];
+              const [moved] = r.splice(from, 1);
+              r.splice(to, 0, moved);
+              cvState.selected = null;
+              renderCVGrid();
+            }
+            cvState.dragSrc = null;
+          });
+          cap.addEventListener("click", () => {
+            if (!cvState.selected) {
+              cvState.selected = { rowIdx, posIdx };
+              renderCVGrid();
+            } else if (cvState.selected.rowIdx === rowIdx && cvState.selected.posIdx === posIdx) {
+              cvState.selected = null;
+              renderCVGrid();
+            } else if (cvState.selected.rowIdx === rowIdx) {
+              const r = cvState.rows[rowIdx];
+              const a = cvState.selected.posIdx;
+              const b = posIdx;
+              [r[a], r[b]] = [r[b], r[a]];
+              cvState.selected = null;
+              renderCVGrid();
+            } else {
+              cvState.selected = { rowIdx, posIdx };
+              renderCVGrid();
+            }
+          });
+        }
+
+        rowEl.appendChild(cap);
+      });
+
+      wrap.appendChild(rowEl);
+      container.appendChild(wrap);
+    });
+  }
+
+  function startCVTest() {
+    if (!fmColors) {
+      showToast("色表尚未加载完成");
+      return;
+    }
+    cvState.active = true;
+    cvState.device = $("cv-device").value;
+    cvState.light = $("cv-light").value;
+    cvState.selected = null;
+    cvState.rows = [0, 1, 2, 3].map((r) => {
+      const base = [];
+      for (let i = 1; i <= 22; i++) base.push(r * 22 + i);
+      return shuffleMiddle(base);
+    });
+    cvState.startMs = performance.now();
+
+    $("cv-stage-meta").textContent = `FM-100 色觉排序 · ${formatLightLabel(cvState.light, false)} · ${cvState.device} · 观距 50 cm`;
+    const stage = $("cv-stage");
+    stage.style.display = "flex";
+    stage.classList.add("fullscreen-cv");
+    enterFullscreen();
+    renderCVGrid();
+
+    clearInterval(cvState.timerId);
+    cvState.timerId = setInterval(() => {
+      const sec = Math.floor((performance.now() - cvState.startMs) / 1000);
+      const m = String(Math.floor(sec / 60)).padStart(2, "0");
+      const s = String(sec % 60).padStart(2, "0");
+      $("cv-timer").textContent = `${m}:${s}`;
+    }, 500);
+  }
+
+  function closeCVStage() {
+    cvState.active = false;
+    clearInterval(cvState.timerId);
+    const stage = $("cv-stage");
+    stage.style.display = "none";
+    stage.classList.remove("fullscreen-cv");
+    exitFullscreenIfAny();
+  }
+
+  async function submitCVTest() {
+    const durationSec = (performance.now() - cvState.startMs) / 1000;
+    const rowErrors = cvState.rows.map(computeRowError);
+    const totalError = rowErrors.reduce((a, b) => a + b, 0);
+    closeCVStage();
+
+    const res = await apiPost("/api/recordings/save", {
+      test_type: "CV",
+      participant_id: appConfig.participant_id || "1",
+      device: cvState.device,
+      light: cvState.light,
+      rows: cvState.rows,
+      row_errors: rowErrors,
+      errorScore: totalError,
+      test_time: durationSec,
+    });
+
+    const box = $("cv-last-result");
+    box.style.display = "block";
+    box.innerHTML = `
+      <b>CV (FM-100) 测试完成并已保存：</b><code>${res.filename}</code>
+      <div class="result-kpi">
+        <div class="kpi-item"><span class="kpi-label">总误差分 TES（越低越好）</span><span class="kpi-val">${totalError}</span></div>
+        <div class="kpi-item"><span class="kpi-label">第 1–4 行分项误差</span><span class="kpi-val" style="font-size:16px;">${rowErrors.join(" / ")}</span></div>
+        <div class="kpi-item"><span class="kpi-label">完成耗时</span><span class="kpi-val">${durationSec.toFixed(1)} s</span></div>
+      </div>`;
+    showToast(`CV 保存成功：TES = ${totalError}`);
+  }
+
+  $("btn-cv-start").addEventListener("click", startCVTest);
+  $("btn-cv-cancel").addEventListener("click", () => {
+    if (confirm("确认取消当前色觉排序？进度将不会保存。")) closeCVStage();
+  });
+  $("btn-cv-submit").addEventListener("click", submitCVTest);
+
+  // ---------- Boot ----------
+  async function init() {
+    const [cfgRes, colRes] = await Promise.all([apiGet("/api/config"), apiGet("/api/colors"), checkMeterStatus()]);
+    if (cfgRes.ok) appConfig = cfgRes.config;
+    if (colRes.ok) fmColors = colRes.colors;
+    await refreshHub();
+    detectCurrentDisplay(false);
+  }
+
+  init();
+})();

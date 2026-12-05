@@ -1,0 +1,773 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 600px;
+    background: #F4F1EA;
+    color: #171614;
+    font-family: "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", sans-serif;
+    -webkit-font-smoothing: antialiased;
+    font-variant-numeric: tabular-nums;
+  }
+  .sheet {
+    width: 600px;
+    padding: 28px 32px 26px;
+    background: #F4F1EA;
+  }
+
+  /* Editorial Masthead */
+  .masthead-meta {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 9px 0;
+    border-top: 2.5px solid #171614;
+    border-bottom: 1px solid #171614;
+    font-family: "Bahnschrift", "Consolas", "Segoe UI", monospace;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    color: #4A4740;
+    text-transform: uppercase;
+  }
+  .masthead-meta .lux-pill {
+    color: #C93B22;
+    font-weight: 700;
+  }
+  .hero {
+    padding: 20px 0 18px;
+  }
+  .hero h1 {
+    font-size: 36px;
+    font-weight: 800;
+    letter-spacing: -0.025em;
+    line-height: 1.12;
+    color: #171614;
+  }
+  .hero .sub {
+    margin-top: 7px;
+    font-size: 14px;
+    color: #5E5B54;
+    line-height: 1.45;
+  }
+
+  /* Editorial Verdict Ledger (Hairline-separated columns, no boxed AI cards) */
+  .verdict-ledger {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr); row-gap: 12px;
+    border-top: 1.5px solid #171614;
+    border-bottom: 1.5px solid #171614;
+    padding: 13px 0;
+    margin-bottom: 8px;
+  }
+  .v-col {
+    padding: 0 12px;
+    border-right: 1px solid #D4CEC2;
+  }
+  .v-col:first-child { padding-left: 0; }
+  .v-col:last-child { border-right: none; padding-right: 0; }
+  .verdict-2x2 .v-col:nth-child(2n) { border-right: none; padding-right: 0; }
+  .verdict-2x2 .v-col:nth-child(2n+1) { padding-left: 0; }
+  .verdict-2x2 .v-row2 { padding-top: 10px; border-top: 1px solid #D4CEC2; }
+  .v-kicker {
+    font-family: "Bahnschrift", "Microsoft YaHei UI", sans-serif;
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    color: #767168;
+    margin-bottom: 4px;
+  }
+  .v-winner {
+    font-size: 16px;
+    font-weight: 800;
+    line-height: 1.2;
+    letter-spacing: -0.01em;
+  }
+  .v-detail {
+    margin-top: 4px;
+    font-family: "Bahnschrift", "Consolas", "Microsoft YaHei UI", sans-serif;
+    font-size: 11.5px;
+    color: #524F49;
+  }
+
+  /* Legend Strip */
+  .legend-strip {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 10px 0 4px;
+    font-size: 11px;
+    color: #6B675E;
+  }
+  .leg-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+
+  /* Metric Sections */
+  .metric-sec {
+    padding: 18px 0 14px;
+    border-bottom: 1px solid #D4CEC2;
+  }
+  .metric-sec:last-of-type {
+    border-bottom: none;
+    padding-bottom: 12px;
+  }
+  .sec-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    margin-bottom: 12px;
+  }
+  .sec-title-group {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+  }
+  .sec-num {
+    font-family: "Bahnschrift", "Consolas", monospace;
+    font-size: 15px;
+    font-weight: 700;
+    color: #C93B22;
+    letter-spacing: 0.04em;
+  }
+  .sec-title {
+    font-size: 17px;
+    font-weight: 800;
+    color: #171614;
+    letter-spacing: -0.01em;
+  }
+  .sec-desc {
+    margin-top: 2px;
+    font-size: 11.5px;
+    color: #6B675E;
+  }
+  .dir-tag {
+    font-size: 10.5px;
+    font-weight: 600;
+    color: #4A4740;
+    border: 1px solid #C9C2B5;
+    padding: 2px 7px;
+    border-radius: 2px;
+    white-space: nowrap;
+    margin-top: 2px;
+  }
+
+  /* Data Rows */
+  .rows-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .row-item {
+    display: grid;
+    grid-template-columns: 146px 1fr 94px;
+    align-items: center;
+    gap: 8px;
+    min-height: 36px;
+  }
+  .row-eyes {
+    padding-bottom: 4px;
+    margin-bottom: 2px;
+    border-bottom: 1px dashed #DCD6CA;
+  }
+  .dev-col {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-wrap: nowrap;
+  }
+  .dev-name {
+    font-size: 13.5px;
+    font-weight: 700;
+    color: #2A2926;
+    white-space: nowrap;
+  }
+  .win-tag {
+    font-size: 9.5px;
+    font-weight: 700;
+    padding: 0px 4px;
+    border: 1px solid;
+    border-radius: 2px;
+    line-height: 1.4;
+    white-space: nowrap;
+  }
+  .track-col {
+    width: 100%;
+    height: 32px;
+    display: flex;
+    align-items: center;
+  }
+  .track-svg {
+    display: block;
+    overflow: visible;
+  }
+  .val-col {
+    text-align: right;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    line-height: 1.15;
+  }
+  .val-main {
+    font-family: "Bahnschrift", "Segoe UI", sans-serif;
+    font-size: 18px;
+    font-weight: 700;
+    color: #171614;
+    letter-spacing: -0.01em;
+  }
+  .val-sub {
+    font-family: "Bahnschrift", "Microsoft YaHei UI", sans-serif;
+    font-size: 10.5px;
+    color: #6B675E;
+    margin-top: 2px;
+    white-space: nowrap;
+  }
+
+  /* Bottom Vernier Axis */
+  .scale-row {
+    display: grid;
+    grid-template-columns: 146px 1fr 94px;
+    gap: 8px;
+    margin-top: 2px;
+  }
+  .scale-axis {
+    position: relative;
+    height: 22px;
+    border-top: 1px solid #C9C2B5;
+  }
+  .tick-lbl {
+    position: absolute;
+    top: 3px;
+    transform: translateX(-50%);
+    font-family: "Bahnschrift", "Consolas", monospace;
+    font-size: 9.5px;
+    color: #7D786E;
+  }
+  .ref-note {
+    position: absolute;
+    top: -12px;
+    transform: translateX(-50%);
+    font-size: 9px;
+    color: #7D786E;
+    background: #F4F1EA;
+    padding: 0 3px;
+    white-space: nowrap;
+  }
+
+  /* Editorial Colophon Footer */
+  .colophon {
+    margin-top: 10px;
+    padding-top: 12px;
+    border-top: 2px solid #171614;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 14px;
+    font-size: 10.5px;
+    line-height: 1.5;
+    color: #524F49;
+  }
+  .col-label {
+    font-family: "Bahnschrift", "Consolas", monospace;
+    font-size: 9.5px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    color: #171614;
+    margin-bottom: 2px;
+    text-transform: uppercase;
+  }
+</style>
+</head>
+<body>
+  <div class="sheet">
+    <div class="masthead-meta">
+      <span>VST PERCEPTION BENCHMARK · ISMAR 2026</span>
+      <span class="lux-pill">NORMAL LIGHT · 87.4 LUX · 5088K</span>
+    </div>
+
+    <header class="hero">
+      <h1>透视的视觉代价</h1>
+      <p class="sub">Pico Space Pro · Vision Pro · Quest 3 与裸眼自然视觉实测（正常光）</p>
+    </header>
+
+    
+        <div class="verdict-ledger verdict-2x2">
+          <div class="v-col">
+            <div class="v-kicker">01 静态清晰度最佳</div>
+            <div class="v-winner" style="color:#C93B22;">Pico Space Pro</div>
+            <div class="v-detail">logMAR +0.11 · 视力 0.78</div>
+          </div>
+          <div class="v-col">
+            <div class="v-kicker">02 动态抗拖影最佳</div>
+            <div class="v-winner" style="color:#C93B22;">Pico Space Pro</div>
+            <div class="v-detail">DVA +0.27 · 视力 0.54</div>
+          </div>
+          <div class="v-col v-row2">
+            <div class="v-kicker">03 对比度最佳</div>
+            <div class="v-winner" style="color:#171614;">Pico / Vision Pro</div>
+            <div class="v-detail">并列 · logCS 1.75 · 裸眼 1.81</div>
+          </div>
+          <div class="v-col v-row2">
+            <div class="v-kicker">04 色觉分辨最佳</div>
+            <div class="v-winner" style="color:#C93B22;">Pico Space Pro</div>
+            <div class="v-detail">TES 74 · 裸眼 66</div>
+          </div>
+        </div>
+
+    <div class="legend-strip">
+      <span class="leg-item">
+        <svg width="14" height="14"><circle cx="7" cy="7" r="4.8" fill="#F4F1EA" stroke="#1D5B47" stroke-width="2"/><circle cx="7" cy="7" r="1.8" fill="#1D5B47"/></svg>
+        裸眼基准
+      </span>
+      <span class="leg-item">
+        <svg width="14" height="14"><circle cx="7" cy="7" r="5" fill="#C93B22"/></svg>
+        Pico Space Pro
+      </span>
+      <span class="leg-item">
+        <svg width="14" height="14"><rect x="3" y="3" width="8" height="8" rx="1.5" fill="#1E1D1B"/></svg>
+        对照头显
+      </span>
+      <span class="leg-item">
+        <svg width="24" height="12"><line x1="2" y1="6" x2="22" y2="6" stroke="#5E5B54" stroke-width="1.8"/><line x1="2" y1="2" x2="2" y2="10" stroke="#5E5B54" stroke-width="1.5"/><line x1="22" y1="2" x2="22" y2="10" stroke="#5E5B54" stroke-width="1.5"/></svg>
+        多次重复 [Min–Max]
+      </span>
+    </div>
+
+    
+        <section class="metric-sec">
+          <div class="sec-head">
+            <div class="sec-title-group">
+              <span class="sec-num">01</span>
+              <div>
+                <h2 class="sec-title">静态视敏度 · 画面清晰度</h2>
+                <p class="sec-desc">Tumbling E 1.0 m · logMAR 及等效小数视力</p>
+              </div>
+            </div>
+            <span class="dir-tag">越低越清晰 ↓</span>
+          </div>
+          <div class="rows-wrap">
+            
+            <div class="row-item row-eyes">
+              <div class="dev-col">
+                <span class="dev-name" style="color:#1D5B47;">裸眼 Baseline</span>
+                
+              </div>
+              <div class="track-col">
+                <svg class="track-svg" width="100%" height="32" preserveAspectRatio="none">
+                  <line x1="4%" y1="16" x2="96%" y2="16" stroke="#DDD8CD" stroke-width="1" />
+                  <line x1="40.80%" y1="0" x2="40.80%" y2="32" stroke="#B7B1A6" stroke-width="1" stroke-dasharray="2.5 2.5" /><line x1="14.23%" y1="0" x2="14.23%" y2="32" stroke="#1D5B47" stroke-opacity="0.32" stroke-width="1" />
+                  
+                  <line x1="14.23%" y1="16" x2="16.00%" y2="16" stroke="#1D5B47" stroke-width="2" /><line x1="14.23%" y1="11.5" x2="14.23%" y2="20.5" stroke="#1D5B47" stroke-width="1.6" /><line x1="16.00%" y1="11.5" x2="16.00%" y2="20.5" stroke="#1D5B47" stroke-width="1.6" />
+                  <circle cx="14.23%" cy="16" r="6" fill="#F4F1EA" stroke="#1D5B47" stroke-width="2.2" /><circle cx="14.23%" cy="16" r="2.2" fill="#1D5B47" />
+                </svg>
+              </div>
+              <div class="val-col">
+                <span class="val-main" style="color:#1D5B47;">-0.14</span>
+                <span class="val-sub">视力 1.39</span>
+              </div>
+            </div>
+            
+            <div class="row-item row-hero">
+              <div class="dev-col">
+                <span class="dev-name" style="color:#C93B22;">Pico Space Pro</span>
+                <span class="win-tag" style="color:#C93B22;border-color:#C93B22;">头显最佳</span>
+              </div>
+              <div class="track-col">
+                <svg class="track-svg" width="100%" height="32" preserveAspectRatio="none">
+                  <line x1="4%" y1="16" x2="96%" y2="16" stroke="#DDD8CD" stroke-width="1" />
+                  <line x1="40.80%" y1="0" x2="40.80%" y2="32" stroke="#B7B1A6" stroke-width="1" stroke-dasharray="2.5 2.5" /><line x1="14.23%" y1="0" x2="14.23%" y2="32" stroke="#1D5B47" stroke-opacity="0.32" stroke-width="1" />
+                  <rect x="14.23%" y="13" width="46.37%" height="6" rx="1" fill="#C93B22" fill-opacity="0.24" />
+                  <line x1="60.60%" y1="16" x2="76.08%" y2="16" stroke="#C93B22" stroke-width="2" /><line x1="60.60%" y1="11.5" x2="60.60%" y2="20.5" stroke="#C93B22" stroke-width="1.6" /><line x1="76.08%" y1="11.5" x2="76.08%" y2="20.5" stroke="#C93B22" stroke-width="1.6" />
+                  <circle cx="60.60%" cy="16" r="6" fill="#C93B22" stroke="#F4F1EA" stroke-width="1.8" />
+                </svg>
+              </div>
+              <div class="val-col">
+                <span class="val-main" style="color:#C93B22;">+0.11</span>
+                <span class="val-sub">视力 0.78</span>
+              </div>
+            </div>
+            
+            <div class="row-item">
+              <div class="dev-col">
+                <span class="dev-name" style="">Quest 3</span>
+                
+              </div>
+              <div class="track-col">
+                <svg class="track-svg" width="100%" height="32" preserveAspectRatio="none">
+                  <line x1="4%" y1="16" x2="96%" y2="16" stroke="#DDD8CD" stroke-width="1" />
+                  <line x1="40.80%" y1="0" x2="40.80%" y2="32" stroke="#B7B1A6" stroke-width="1" stroke-dasharray="2.5 2.5" /><line x1="14.23%" y1="0" x2="14.23%" y2="32" stroke="#1D5B47" stroke-opacity="0.32" stroke-width="1" />
+                  <rect x="14.23%" y="13" width="61.85%" height="6" rx="1" fill="#757066" fill-opacity="0.13" />
+                  <line x1="70.95%" y1="16" x2="79.33%" y2="16" stroke="#757066" stroke-width="2" /><line x1="70.95%" y1="11.5" x2="70.95%" y2="20.5" stroke="#757066" stroke-width="1.6" /><line x1="79.33%" y1="11.5" x2="79.33%" y2="20.5" stroke="#757066" stroke-width="1.6" />
+                  <rect x="calc(76.08% - 4.5px)" y="11.5" width="9" height="9" rx="1.5" fill="#757066" stroke="#F4F1EA" stroke-width="1.5" />
+                </svg>
+              </div>
+              <div class="val-col">
+                <span class="val-main" style="">+0.19</span>
+                <span class="val-sub">视力 0.64</span>
+              </div>
+            </div>
+            
+            <div class="row-item">
+              <div class="dev-col">
+                <span class="dev-name" style="">Vision Pro</span>
+                
+              </div>
+              <div class="track-col">
+                <svg class="track-svg" width="100%" height="32" preserveAspectRatio="none">
+                  <line x1="4%" y1="16" x2="96%" y2="16" stroke="#DDD8CD" stroke-width="1" />
+                  <line x1="40.80%" y1="0" x2="40.80%" y2="32" stroke="#B7B1A6" stroke-width="1" stroke-dasharray="2.5 2.5" /><line x1="14.23%" y1="0" x2="14.23%" y2="32" stroke="#1D5B47" stroke-opacity="0.32" stroke-width="1" />
+                  <rect x="14.23%" y="13" width="62.68%" height="6" rx="1" fill="#1E1D1B" fill-opacity="0.13" />
+                  <line x1="75.25%" y1="16" x2="79.33%" y2="16" stroke="#1E1D1B" stroke-width="2" /><line x1="75.25%" y1="11.5" x2="75.25%" y2="20.5" stroke="#1E1D1B" stroke-width="1.6" /><line x1="79.33%" y1="11.5" x2="79.33%" y2="20.5" stroke="#1E1D1B" stroke-width="1.6" />
+                  <rect x="calc(76.90% - 4.5px)" y="11.5" width="9" height="9" rx="1.5" fill="#1E1D1B" stroke="#F4F1EA" stroke-width="1.5" />
+                </svg>
+              </div>
+              <div class="val-col">
+                <span class="val-main" style="">+0.20</span>
+                <span class="val-sub">视力 0.64</span>
+              </div>
+            </div>
+            
+          </div>
+          <div class="scale-row">
+            <div></div>
+            <div class="scale-axis">
+              <span class="tick-lbl" style="left:4.00%;">-0.2</span><span class="tick-lbl" style="left:22.40%;">-0.1</span><span class="tick-lbl" style="left:40.80%;">0.0</span><span class="tick-lbl" style="left:59.20%;">0.1</span><span class="tick-lbl" style="left:77.60%;">0.2</span><span class="tick-lbl" style="left:96.00%;">0.3</span>
+              <span class="ref-note" style="left:40.80%;">正常视力 0.0</span>
+            </div>
+            <div></div>
+          </div>
+        </section>
+        
+
+        <section class="metric-sec">
+          <div class="sec-head">
+            <div class="sec-title-group">
+              <span class="sec-num">02</span>
+              <div>
+                <h2 class="sec-title">动态视敏度 · 运动抗拖影</h2>
+                <p class="sec-desc">移动 Tumbling E 1.0 m · 附相对静态 VA 拖影损耗 Δ</p>
+              </div>
+            </div>
+            <span class="dir-tag">越低越清晰 ↓</span>
+          </div>
+          <div class="rows-wrap">
+            
+            <div class="row-item row-eyes">
+              <div class="dev-col">
+                <span class="dev-name" style="color:#1D5B47;">裸眼 Baseline</span>
+                
+              </div>
+              <div class="track-col">
+                <svg class="track-svg" width="100%" height="32" preserveAspectRatio="none">
+                  <line x1="4%" y1="16" x2="96%" y2="16" stroke="#DDD8CD" stroke-width="1" />
+                  <line x1="30.29%" y1="0" x2="30.29%" y2="32" stroke="#B7B1A6" stroke-width="1" stroke-dasharray="2.5 2.5" /><line x1="54.29%" y1="0" x2="54.29%" y2="32" stroke="#1D5B47" stroke-opacity="0.32" stroke-width="1" />
+                  
+                  <line x1="42.97%" y1="16" x2="59.48%" y2="16" stroke="#1D5B47" stroke-width="2" /><line x1="42.97%" y1="11.5" x2="42.97%" y2="20.5" stroke="#1D5B47" stroke-width="1.6" /><line x1="59.48%" y1="11.5" x2="59.48%" y2="20.5" stroke="#1D5B47" stroke-width="1.6" />
+                  <circle cx="54.29%" cy="16" r="6" fill="#F4F1EA" stroke="#1D5B47" stroke-width="2.2" /><circle cx="54.29%" cy="16" r="2.2" fill="#1D5B47" />
+                </svg>
+              </div>
+              <div class="val-col">
+                <span class="val-main" style="color:#1D5B47;">+0.18</span>
+                <span class="val-sub">拖影 Δ +0.33</span>
+              </div>
+            </div>
+            
+            <div class="row-item row-hero">
+              <div class="dev-col">
+                <span class="dev-name" style="color:#C93B22;">Pico Space Pro</span>
+                <span class="win-tag" style="color:#C93B22;border-color:#C93B22;">头显最佳</span>
+              </div>
+              <div class="track-col">
+                <svg class="track-svg" width="100%" height="32" preserveAspectRatio="none">
+                  <line x1="4%" y1="16" x2="96%" y2="16" stroke="#DDD8CD" stroke-width="1" />
+                  <line x1="30.29%" y1="0" x2="30.29%" y2="32" stroke="#B7B1A6" stroke-width="1" stroke-dasharray="2.5 2.5" /><line x1="54.29%" y1="0" x2="54.29%" y2="32" stroke="#1D5B47" stroke-opacity="0.32" stroke-width="1" />
+                  <rect x="54.29%" y="13" width="11.45%" height="6" rx="1" fill="#C93B22" fill-opacity="0.24" />
+                  <line x1="61.11%" y1="16" x2="72.71%" y2="16" stroke="#C93B22" stroke-width="2" /><line x1="61.11%" y1="11.5" x2="61.11%" y2="20.5" stroke="#C93B22" stroke-width="1.6" /><line x1="72.71%" y1="11.5" x2="72.71%" y2="20.5" stroke="#C93B22" stroke-width="1.6" />
+                  <circle cx="65.74%" cy="16" r="6" fill="#C93B22" stroke="#F4F1EA" stroke-width="1.8" />
+                </svg>
+              </div>
+              <div class="val-col">
+                <span class="val-main" style="color:#C93B22;">+0.27</span>
+                <span class="val-sub">拖影 Δ +0.16</span>
+              </div>
+            </div>
+            
+            <div class="row-item">
+              <div class="dev-col">
+                <span class="dev-name" style="">Vision Pro</span>
+                
+              </div>
+              <div class="track-col">
+                <svg class="track-svg" width="100%" height="32" preserveAspectRatio="none">
+                  <line x1="4%" y1="16" x2="96%" y2="16" stroke="#DDD8CD" stroke-width="1" />
+                  <line x1="30.29%" y1="0" x2="30.29%" y2="32" stroke="#B7B1A6" stroke-width="1" stroke-dasharray="2.5 2.5" /><line x1="54.29%" y1="0" x2="54.29%" y2="32" stroke="#1D5B47" stroke-opacity="0.32" stroke-width="1" />
+                  <rect x="54.29%" y="13" width="26.18%" height="6" rx="1" fill="#1E1D1B" fill-opacity="0.13" />
+                  <line x1="76.93%" y1="16" x2="82.35%" y2="16" stroke="#1E1D1B" stroke-width="2" /><line x1="76.93%" y1="11.5" x2="76.93%" y2="20.5" stroke="#1E1D1B" stroke-width="1.6" /><line x1="82.35%" y1="11.5" x2="82.35%" y2="20.5" stroke="#1E1D1B" stroke-width="1.6" />
+                  <rect x="calc(80.47% - 4.5px)" y="11.5" width="9" height="9" rx="1.5" fill="#1E1D1B" stroke="#F4F1EA" stroke-width="1.5" />
+                </svg>
+              </div>
+              <div class="val-col">
+                <span class="val-main" style="">+0.38</span>
+                <span class="val-sub">拖影 Δ +0.19</span>
+              </div>
+            </div>
+            
+            <div class="row-item">
+              <div class="dev-col">
+                <span class="dev-name" style="">Quest 3</span>
+                
+              </div>
+              <div class="track-col">
+                <svg class="track-svg" width="100%" height="32" preserveAspectRatio="none">
+                  <line x1="4%" y1="16" x2="96%" y2="16" stroke="#DDD8CD" stroke-width="1" />
+                  <line x1="30.29%" y1="0" x2="30.29%" y2="32" stroke="#B7B1A6" stroke-width="1" stroke-dasharray="2.5 2.5" /><line x1="54.29%" y1="0" x2="54.29%" y2="32" stroke="#1D5B47" stroke-opacity="0.32" stroke-width="1" />
+                  <rect x="54.29%" y="13" width="27.69%" height="6" rx="1" fill="#757066" fill-opacity="0.13" />
+                  <line x1="72.28%" y1="16" x2="84.52%" y2="16" stroke="#757066" stroke-width="2" /><line x1="72.28%" y1="11.5" x2="72.28%" y2="20.5" stroke="#757066" stroke-width="1.6" /><line x1="84.52%" y1="11.5" x2="84.52%" y2="20.5" stroke="#757066" stroke-width="1.6" />
+                  <rect x="calc(81.98% - 4.5px)" y="11.5" width="9" height="9" rx="1.5" fill="#757066" stroke="#F4F1EA" stroke-width="1.5" />
+                </svg>
+              </div>
+              <div class="val-col">
+                <span class="val-main" style="">+0.39</span>
+                <span class="val-sub">拖影 Δ +0.20</span>
+              </div>
+            </div>
+            
+          </div>
+          <div class="scale-row">
+            <div></div>
+            <div class="scale-axis">
+              <span class="tick-lbl" style="left:4.00%;">-0.2</span><span class="tick-lbl" style="left:17.14%;">-0.1</span><span class="tick-lbl" style="left:30.29%;">0.0</span><span class="tick-lbl" style="left:43.43%;">0.1</span><span class="tick-lbl" style="left:56.57%;">0.2</span><span class="tick-lbl" style="left:69.71%;">0.3</span><span class="tick-lbl" style="left:82.86%;">0.4</span><span class="tick-lbl" style="left:96.00%;">0.5</span>
+              <span class="ref-note" style="left:30.29%;">正常视力 0.0</span>
+            </div>
+            <div></div>
+          </div>
+        </section>
+        
+
+        <section class="metric-sec">
+          <div class="sec-head">
+            <div class="sec-title-group">
+              <span class="sec-num">03</span>
+              <div>
+                <h2 class="sec-title">对比度敏感度 · 灰阶层次</h2>
+                <p class="sec-desc">Pelli-Robson 1.0 m · i1Display Pro 物理亮度标定</p>
+              </div>
+            </div>
+            <span class="dir-tag">越高越敏锐 ↑</span>
+          </div>
+          <div class="rows-wrap">
+            
+            <div class="row-item row-eyes">
+              <div class="dev-col">
+                <span class="dev-name" style="color:#1D5B47;">裸眼 Baseline</span>
+                
+              </div>
+              <div class="track-col">
+                <svg class="track-svg" width="100%" height="32" preserveAspectRatio="none">
+                  <line x1="4%" y1="16" x2="96%" y2="16" stroke="#DDD8CD" stroke-width="1" />
+                  <line x1="38.50%" y1="0" x2="38.50%" y2="32" stroke="#B7B1A6" stroke-width="1" stroke-dasharray="2.5 2.5" /><line x1="74.66%" y1="0" x2="74.66%" y2="32" stroke="#1D5B47" stroke-opacity="0.32" stroke-width="1" />
+                  
+                  <line x1="67.00%" y1="16" x2="74.66%" y2="16" stroke="#1D5B47" stroke-width="2" /><line x1="67.00%" y1="11.5" x2="67.00%" y2="20.5" stroke="#1D5B47" stroke-width="1.6" /><line x1="74.66%" y1="11.5" x2="74.66%" y2="20.5" stroke="#1D5B47" stroke-width="1.6" />
+                  <circle cx="74.66%" cy="16" r="6" fill="#F4F1EA" stroke="#1D5B47" stroke-width="2.2" /><circle cx="74.66%" cy="16" r="2.2" fill="#1D5B47" />
+                </svg>
+              </div>
+              <div class="val-col">
+                <span class="val-main" style="color:#1D5B47;">1.81</span>
+                <span class="val-sub">[1.75–1.81]</span>
+              </div>
+            </div>
+            
+            <div class="row-item row-hero">
+              <div class="dev-col">
+                <span class="dev-name" style="color:#C93B22;">Pico Space Pro</span>
+                <span class="win-tag" style="color:#C93B22;border-color:#C93B22;">并列最佳</span>
+              </div>
+              <div class="track-col">
+                <svg class="track-svg" width="100%" height="32" preserveAspectRatio="none">
+                  <line x1="4%" y1="16" x2="96%" y2="16" stroke="#DDD8CD" stroke-width="1" />
+                  <line x1="38.50%" y1="0" x2="38.50%" y2="32" stroke="#B7B1A6" stroke-width="1" stroke-dasharray="2.5 2.5" /><line x1="74.66%" y1="0" x2="74.66%" y2="32" stroke="#1D5B47" stroke-opacity="0.32" stroke-width="1" />
+                  <rect x="67.00%" y="13" width="7.67%" height="6" rx="1" fill="#C93B22" fill-opacity="0.24" />
+                  
+                  <circle cx="67.00%" cy="16" r="6" fill="#C93B22" stroke="#F4F1EA" stroke-width="1.8" />
+                </svg>
+              </div>
+              <div class="val-col">
+                <span class="val-main" style="color:#C93B22;">1.75</span>
+                <span class="val-sub">n=4 一致</span>
+              </div>
+            </div>
+            
+            <div class="row-item">
+              <div class="dev-col">
+                <span class="dev-name" style="">Vision Pro</span>
+                <span class="win-tag" style="color:#171614;border-color:#171614;">并列最佳</span>
+              </div>
+              <div class="track-col">
+                <svg class="track-svg" width="100%" height="32" preserveAspectRatio="none">
+                  <line x1="4%" y1="16" x2="96%" y2="16" stroke="#DDD8CD" stroke-width="1" />
+                  <line x1="38.50%" y1="0" x2="38.50%" y2="32" stroke="#B7B1A6" stroke-width="1" stroke-dasharray="2.5 2.5" /><line x1="74.66%" y1="0" x2="74.66%" y2="32" stroke="#1D5B47" stroke-opacity="0.32" stroke-width="1" />
+                  <rect x="67.00%" y="13" width="7.67%" height="6" rx="1" fill="#1E1D1B" fill-opacity="0.13" />
+                  <line x1="51.92%" y1="16" x2="67.00%" y2="16" stroke="#1E1D1B" stroke-width="2" /><line x1="51.92%" y1="11.5" x2="51.92%" y2="20.5" stroke="#1E1D1B" stroke-width="1.6" /><line x1="67.00%" y1="11.5" x2="67.00%" y2="20.5" stroke="#1E1D1B" stroke-width="1.6" />
+                  <rect x="calc(67.00% - 4.5px)" y="11.5" width="9" height="9" rx="1.5" fill="#1E1D1B" stroke="#F4F1EA" stroke-width="1.5" />
+                </svg>
+              </div>
+              <div class="val-col">
+                <span class="val-main" style="color:#1E1D1B;">1.75</span>
+                <span class="val-sub">[1.62–1.75]</span>
+              </div>
+            </div>
+            
+            <div class="row-item">
+              <div class="dev-col">
+                <span class="dev-name" style="">Quest 3</span>
+                
+              </div>
+              <div class="track-col">
+                <svg class="track-svg" width="100%" height="32" preserveAspectRatio="none">
+                  <line x1="4%" y1="16" x2="96%" y2="16" stroke="#DDD8CD" stroke-width="1" />
+                  <line x1="38.50%" y1="0" x2="38.50%" y2="32" stroke="#B7B1A6" stroke-width="1" stroke-dasharray="2.5 2.5" /><line x1="74.66%" y1="0" x2="74.66%" y2="32" stroke="#1D5B47" stroke-opacity="0.32" stroke-width="1" />
+                  <rect x="48.64%" y="13" width="26.02%" height="6" rx="1" fill="#757066" fill-opacity="0.13" />
+                  <line x1="48.64%" y1="16" x2="60.36%" y2="16" stroke="#757066" stroke-width="2" /><line x1="48.64%" y1="11.5" x2="48.64%" y2="20.5" stroke="#757066" stroke-width="1.6" /><line x1="60.36%" y1="11.5" x2="60.36%" y2="20.5" stroke="#757066" stroke-width="1.6" />
+                  <rect x="calc(48.64% - 4.5px)" y="11.5" width="9" height="9" rx="1.5" fill="#757066" stroke="#F4F1EA" stroke-width="1.5" />
+                </svg>
+              </div>
+              <div class="val-col">
+                <span class="val-main" style="">1.59</span>
+                <span class="val-sub">[1.59–1.69]</span>
+              </div>
+            </div>
+            
+          </div>
+          <div class="scale-row">
+            <div></div>
+            <div class="scale-axis">
+              <span class="tick-lbl" style="left:4.00%;">1.2</span><span class="tick-lbl" style="left:27.00%;">1.4</span><span class="tick-lbl" style="left:50.00%;">1.6</span><span class="tick-lbl" style="left:73.00%;">1.8</span><span class="tick-lbl" style="left:96.00%;">2.0</span>
+              <span class="ref-note" style="left:38.50%;">正常阈值 1.5</span>
+            </div>
+            <div></div>
+          </div>
+        </section>
+        
+
+        <section class="metric-sec">
+          <div class="sec-head">
+            <div class="sec-title-group">
+              <span class="sec-num">04</span>
+              <div>
+                <h2 class="sec-title">色觉分辨 · 细微色差</h2>
+                <p class="sec-desc">FM-100 88色相排序 50 cm · 中位数与极差</p>
+              </div>
+            </div>
+            <span class="dir-tag">越低越准确 ↓</span>
+          </div>
+          <div class="rows-wrap">
+            
+            <div class="row-item row-eyes">
+              <div class="dev-col">
+                <span class="dev-name" style="color:#1D5B47;">裸眼 Baseline</span>
+                
+              </div>
+              <div class="track-col">
+                <svg class="track-svg" width="100%" height="32" preserveAspectRatio="none">
+                  <line x1="4%" y1="16" x2="96%" y2="16" stroke="#DDD8CD" stroke-width="1" />
+                  <line x1="44.48%" y1="0" x2="44.48%" y2="32" stroke="#1D5B47" stroke-opacity="0.32" stroke-width="1" />
+                  
+                  <line x1="37.12%" y1="16" x2="57.97%" y2="16" stroke="#1D5B47" stroke-width="2" /><line x1="37.12%" y1="11.5" x2="37.12%" y2="20.5" stroke="#1D5B47" stroke-width="1.6" /><line x1="57.97%" y1="11.5" x2="57.97%" y2="20.5" stroke="#1D5B47" stroke-width="1.6" />
+                  <circle cx="44.48%" cy="16" r="6" fill="#F4F1EA" stroke="#1D5B47" stroke-width="2.2" /><circle cx="44.48%" cy="16" r="2.2" fill="#1D5B47" />
+                </svg>
+              </div>
+              <div class="val-col">
+                <span class="val-main" style="color:#1D5B47;">66</span>
+                <span class="val-sub">[54–88]</span>
+              </div>
+            </div>
+            
+            <div class="row-item row-hero">
+              <div class="dev-col">
+                <span class="dev-name" style="color:#C93B22;">Pico Space Pro</span>
+                <span class="win-tag" style="color:#C93B22;border-color:#C93B22;">头显最佳</span>
+              </div>
+              <div class="track-col">
+                <svg class="track-svg" width="100%" height="32" preserveAspectRatio="none">
+                  <line x1="4%" y1="16" x2="96%" y2="16" stroke="#DDD8CD" stroke-width="1" />
+                  <line x1="44.48%" y1="0" x2="44.48%" y2="32" stroke="#1D5B47" stroke-opacity="0.32" stroke-width="1" />
+                  <rect x="44.48%" y="13" width="4.91%" height="6" rx="1" fill="#C93B22" fill-opacity="0.24" />
+                  <line x1="22.40%" y1="16" x2="52.45%" y2="16" stroke="#C93B22" stroke-width="2" /><line x1="22.40%" y1="11.5" x2="22.40%" y2="20.5" stroke="#C93B22" stroke-width="1.6" /><line x1="52.45%" y1="11.5" x2="52.45%" y2="20.5" stroke="#C93B22" stroke-width="1.6" />
+                  <circle cx="49.39%" cy="16" r="6" fill="#C93B22" stroke="#F4F1EA" stroke-width="1.8" />
+                </svg>
+              </div>
+              <div class="val-col">
+                <span class="val-main" style="color:#C93B22;">74</span>
+                <span class="val-sub">[30–79]</span>
+              </div>
+            </div>
+            
+            <div class="row-item">
+              <div class="dev-col">
+                <span class="dev-name" style="">Vision Pro</span>
+                
+              </div>
+              <div class="track-col">
+                <svg class="track-svg" width="100%" height="32" preserveAspectRatio="none">
+                  <line x1="4%" y1="16" x2="96%" y2="16" stroke="#DDD8CD" stroke-width="1" />
+                  <line x1="44.48%" y1="0" x2="44.48%" y2="32" stroke="#1D5B47" stroke-opacity="0.32" stroke-width="1" />
+                  <rect x="44.48%" y="13" width="17.17%" height="6" rx="1" fill="#1E1D1B" fill-opacity="0.13" />
+                  <line x1="58.59%" y1="16" x2="64.72%" y2="16" stroke="#1E1D1B" stroke-width="2" /><line x1="58.59%" y1="11.5" x2="58.59%" y2="20.5" stroke="#1E1D1B" stroke-width="1.6" /><line x1="64.72%" y1="11.5" x2="64.72%" y2="20.5" stroke="#1E1D1B" stroke-width="1.6" />
+                  <rect x="calc(61.65% - 4.5px)" y="11.5" width="9" height="9" rx="1.5" fill="#1E1D1B" stroke="#F4F1EA" stroke-width="1.5" />
+                </svg>
+              </div>
+              <div class="val-col">
+                <span class="val-main" style="">94</span>
+                <span class="val-sub">[89–99]</span>
+              </div>
+            </div>
+            
+            <div class="row-item">
+              <div class="dev-col">
+                <span class="dev-name" style="">Quest 3</span>
+                
+              </div>
+              <div class="track-col">
+                <svg class="track-svg" width="100%" height="32" preserveAspectRatio="none">
+                  <line x1="4%" y1="16" x2="96%" y2="16" stroke="#DDD8CD" stroke-width="1" />
+                  <line x1="44.48%" y1="0" x2="44.48%" y2="32" stroke="#1D5B47" stroke-opacity="0.32" stroke-width="1" />
+                  <rect x="44.48%" y="13" width="36.80%" height="6" rx="1" fill="#757066" fill-opacity="0.13" />
+                  <line x1="69.01%" y1="16" x2="93.55%" y2="16" stroke="#757066" stroke-width="2" /><line x1="69.01%" y1="11.5" x2="69.01%" y2="20.5" stroke="#757066" stroke-width="1.6" /><line x1="93.55%" y1="11.5" x2="93.55%" y2="20.5" stroke="#757066" stroke-width="1.6" />
+                  <rect x="calc(81.28% - 4.5px)" y="11.5" width="9" height="9" rx="1.5" fill="#757066" stroke="#F4F1EA" stroke-width="1.5" />
+                </svg>
+              </div>
+              <div class="val-col">
+                <span class="val-main" style="">126</span>
+                <span class="val-sub">[106–146]</span>
+              </div>
+            </div>
+            
+          </div>
+          <div class="scale-row">
+            <div></div>
+            <div class="scale-axis">
+              <span class="tick-lbl" style="left:4.00%;">0</span><span class="tick-lbl" style="left:34.67%;">50</span><span class="tick-lbl" style="left:65.33%;">100</span><span class="tick-lbl" style="left:96.00%;">150</span>
+              
+            </div>
+            <div></div>
+          </div>
+        </section>
+        
+
+    <footer class="colophon">
+      <div>
+        <div class="col-label">PROTOCOL &amp; METHOD</div>
+        <div>复测 IEEE ISMAR 2026 VST 视觉感知基准；单人双眼重复测量取中位数（VA/CS 各 3 次、CV 2–3 次），色条表示相对裸眼的感知损耗。</div>
+      </div>
+      <div>
+        <div class="col-label">CALIBRATION &amp; FIRMWARE</div>
+        <div>屏幕：LG ULTRAGEAR+ · 白场 179 cd/m²（i1Display Pro 标定）<br/>固件：Vision Pro 27.3 · Quest 3 v81 · Pico Space Pro 6.3.1</div>
+      </div>
+    </footer>
+  </div>
+</body>
+</html>

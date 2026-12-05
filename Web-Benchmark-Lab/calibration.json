@@ -1,0 +1,144 @@
+{
+  "participant_id": "1",
+  "eye_distance_m": 1.0,
+  "va_calibrated_e_height_cm": 2.4,
+  "va_calibrated_e_px": 91,
+  "cs_letter_height_cm": 4.9,
+  "spotread_path": "",
+  "display_mode_flag": "l",
+  "ambient": {
+    "Normal": {
+      "target_lux": 572,
+      "measured_lux": 87.4,
+      "cct_k": 5088,
+      "timestamp": null
+    },
+    "Low": {
+      "target_lux": 117,
+      "measured_lux": 41.9,
+      "cct_k": 6200,
+      "timestamp": null
+    }
+  },
+  "devices_meta": {
+    "eyes": {
+      "notes": "Naked eyes (BCVA)"
+    },
+    "Vision Pro": {
+      "firmware": "27.3",
+      "notes": ""
+    },
+    "Quest 3": {
+      "firmware": "v81",
+      "notes": ""
+    },
+    "Pico Space Pro": {
+      "firmware": "6.3.1",
+      "notes": ""
+    }
+  },
+  "monitor_meta": {
+    "model": "LG ULTRAGEAR+ (GSM5BEE)",
+    "icc_profile": "",
+    "brightness_setting": "100%",
+    "white_luminance_cdm2": 179
+  },
+  "grayscale_calibration": [
+    {
+      "gray": 255,
+      "virtual_contrast": 0,
+      "luminance_cdm2": 179,
+      "cct_k": 6365
+    },
+    {
+      "gray": 254,
+      "virtual_contrast": 0.003922,
+      "luminance_cdm2": 176.931,
+      "cct_k": 6333
+    },
+    {
+      "gray": 253,
+      "virtual_contrast": 0.007843,
+      "luminance_cdm2": 175.104,
+      "cct_k": 6341
+    },
+    {
+      "gray": 252,
+      "virtual_contrast": 0.011765,
+      "luminance_cdm2": 173.926,
+      "cct_k": 6387
+    },
+    {
+      "gray": 250,
+      "virtual_contrast": 0.019608,
+      "luminance_cdm2": 170.644,
+      "cct_k": 6397
+    },
+    {
+      "gray": 248,
+      "virtual_contrast": 0.027451,
+      "luminance_cdm2": 167.431,
+      "cct_k": 6393
+    },
+    {
+      "gray": 245,
+      "virtual_contrast": 0.039216,
+      "luminance_cdm2": 163.496,
+      "cct_k": 6353
+    },
+    {
+      "gray": 240,
+      "virtual_contrast": 0.058824,
+      "luminance_cdm2": 156.364,
+      "cct_k": 6348
+    },
+    {
+      "gray": 230,
+      "virtual_contrast": 0.098039,
+      "luminance_cdm2": 141.662,
+      "cct_k": 6375
+    },
+    {
+      "gray": 220,
+      "virtual_contrast": 0.137255,
+      "luminance_cdm2": 128.441,
+      "cct_k": 6364
+    },
+    {
+      "gray": 200,
+      "virtual_contrast": 0.215686,
+      "luminance_cdm2": 104.544,
+      "cct_k": 6357
+    },
+    {
+      "gray": 170,
+      "virtual_contrast": 0.333333,
+      "luminance_cdm2": 73.224,
+      "cct_k": 6392
+    },
+    {
+      "gray": 128,
+      "virtual_contrast": 0.498039,
+      "luminance_cdm2": 39.174,
+      "cct_k": 6450
+    },
+    {
+      "gray": 64,
+      "virtual_contrast": 0.74902,
+      "luminance_cdm2": 8.552,
+      "cct_k": 6638
+    },
+    {
+      "gray": 32,
+      "virtual_contrast": 0.87451,
+      "luminance_cdm2": 1.863,
+      "cct_k": 7106
+    },
+    {
+      "gray": 0,
+      "virtual_contrast": 1,
+      "luminance_cdm2": 0.177,
+      "cct_k": 16520
+    }
+  ]
+}
