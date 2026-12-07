@@ -75,6 +75,7 @@
       display_mode_flag: "l",
       default_cs_curve: "srgb",
       custom_devices: [],
+      hidden_devices: [],
       ambient: {
         Normal: { target_lux: 572.0, measured_lux: null, cct_k: null, timestamp: null },
         Low: { target_lux: 117.0, measured_lux: null, cct_k: null, timestamp: null },
@@ -468,15 +469,36 @@
     return res;
   }
 
+  function getHiddenPresetSet() {
+    const raw = Array.isArray(appConfig?.hidden_devices) ? appConfig.hidden_devices : [];
+    return new Set(raw.filter((d) => DEFAULT_DEVICES.includes(d)));
+  }
+
   function syncDeviceSelectors() {
+    const hidden = getHiddenPresetSet();
     const customs = Array.isArray(appConfig?.custom_devices) ? appConfig.custom_devices : [];
-    DEVICES = [...DEFAULT_DEVICES, ...customs.filter((d) => d && !DEFAULT_DEVICES.includes(d))];
+    const activeDefaults = DEFAULT_DEVICES.filter((d) => !hidden.has(d));
+    DEVICES = [...activeDefaults, ...customs.filter((d) => d && !DEFAULT_DEVICES.includes(d))];
+    if (!DEVICES.length) DEVICES = ["eyes"];
+
     for (const selId of ["va-device", "dva-device", "cs-device", "cv-device"]) {
       const sel = $(selId);
       if (!sel) continue;
       const cur = sel.value;
-      sel.innerHTML = DEVICES.map((d) => `<option value="${d}">${d === "eyes" ? "eyes (裸眼)" : d}</option>`).join("");
+      sel.innerHTML = DEVICES.map((d) => `<option value="${escXml(d)}">${escXml(d === "eyes" ? "eyes (裸眼)" : d)}</option>`).join("");
       if (DEVICES.includes(cur)) sel.value = cur;
+    }
+
+    // Sync firmware metadata grid visibility with active preset headsets
+    const fwGrid = $("meta-fw-grid");
+    if (fwGrid) {
+      let visibleCount = 0;
+      fwGrid.querySelectorAll("[data-meta-device]").forEach((el) => {
+        const show = !hidden.has(el.dataset.metaDevice);
+        el.style.display = show ? "" : "none";
+        if (show) visibleCount++;
+      });
+      fwGrid.style.display = visibleCount > 0 ? "" : "none";
     }
   }
 
@@ -518,42 +540,108 @@
     const bar = $("custom-devices-bar");
     if (!bar) return;
     const customs = Array.isArray(appConfig?.custom_devices) ? appConfig.custom_devices.filter((d) => d && !DEFAULT_DEVICES.includes(d)) : [];
-    if (!customs.length) {
+    const hiddenSet = getHiddenPresetSet();
+    const hiddenPresets = DEFAULT_DEVICES.filter((d) => hiddenSet.has(d));
+
+    if (!customs.length && !hiddenPresets.length) {
       bar.style.display = "none";
       bar.innerHTML = "";
       return;
     }
     bar.style.display = "flex";
-    bar.innerHTML = `<span class="muted" style="font-weight:600;">已添加自定义设备（点击 × 移除）：</span>` +
-      customs
-        .map(
-          (d) => `<span class="custom-dev-chip">
-            <span>${escXml(d)}</span>
-            <button type="button" class="custom-dev-del" data-remove-device="${escXml(d)}" title="移除自定义设备 ${escXml(d)}">×</button>
-          </span>`
-        )
-        .join("");
+    const segs = [];
+    if (customs.length) {
+      segs.push(
+        `<span class="muted" style="font-weight:600;">自定义设备：</span>` +
+          customs
+            .map(
+              (d) => `<span class="custom-dev-chip">
+                <span>${escXml(d)}</span>
+                <button type="button" class="custom-dev-del" data-remove-device="${escXml(d)}" title="移除自定义设备 ${escXml(d)}">×</button>
+              </span>`
+            )
+            .join("")
+      );
+    }
+    if (customs.length && hiddenPresets.length) {
+      segs.push(`<span class="device-bar-sep"></span>`);
+    }
+    if (hiddenPresets.length) {
+      segs.push(
+        `<span class="muted" style="font-weight:600;">已移除预设（点按恢复）：</span>` +
+          hiddenPresets
+            .map(
+              (d) => `<button type="button" class="preset-restore-chip" data-restore-preset="${escXml(d)}" title="恢复预设设备 ${escXml(d)}">+ ${escXml(d)}</button>`
+            )
+            .join("") +
+          `<button type="button" class="btn-link-sm" id="btn-restore-all-presets">恢复全部预设</button>`
+      );
+    }
+    bar.innerHTML = segs.join("");
     bar.querySelectorAll("[data-remove-device]").forEach((btn) => {
-      btn.addEventListener("click", () => removeCustomDevice(btn.dataset.removeDevice));
+      btn.addEventListener("click", () => removeDevice(btn.dataset.removeDevice));
     });
+    bar.querySelectorAll("[data-restore-preset]").forEach((btn) => {
+      btn.addEventListener("click", () => restorePresetDevice(btn.dataset.restorePreset));
+    });
+    const restoreAllBtn = $("btn-restore-all-presets");
+    if (restoreAllBtn) {
+      restoreAllBtn.addEventListener("click", restoreAllPresetDevices);
+    }
   }
 
-  async function removeCustomDevice(name) {
-    if (!name || DEFAULT_DEVICES.includes(name)) return;
+  async function removeDevice(name) {
+    if (!name) return;
+    if (DEVICES.length <= 1) {
+      showToast("至少需保留 1 台测试设备");
+      return;
+    }
+    const isPreset = DEFAULT_DEVICES.includes(name);
     const recCount = LIGHTS.reduce((acc, lt) => {
       const rec = lastSummaryData?.counts?.[lt]?.[name];
       if (!rec) return acc;
       return acc + ["VA", "DVA", "CS", "CV"].reduce((s, t) => s + (rec[t]?.length || 0), 0);
     }, 0);
-    const msg = recCount > 0
-      ? `确认从设备列表移除「${name}」？\n（该设备已有的 ${recCount} 条测试记录不会被删除，你仍可在下方“最近记录”中查看或单独删除。）`
-      : `确认移除自定义设备「${name}」？`;
+    let msg;
+    if (isPreset) {
+      msg = recCount > 0
+        ? `确认从列表移除预设设备「${name}」？\n（该设备已有的 ${recCount} 条测试记录不会丢失，随时可一键恢复。）`
+        : `确认移除预设设备「${name}」？（随时可在上方一键恢复）`;
+    } else {
+      msg = recCount > 0
+        ? `确认从设备列表移除「${name}」？\n（该设备已有的 ${recCount} 条测试记录不会被删除，你仍可在下方“最近记录”中查看或单独删除。）`
+        : `确认移除自定义设备「${name}」？`;
+    }
     if (!confirm(msg)) return;
-    appConfig.custom_devices = (appConfig.custom_devices || []).filter((d) => d !== name);
-    await apiPost("/api/config", { custom_devices: appConfig.custom_devices });
+
+    if (isPreset) {
+      const nextHidden = Array.from(new Set([...(appConfig.hidden_devices || []), name]));
+      appConfig.hidden_devices = nextHidden;
+      await apiPost("/api/config", { hidden_devices: nextHidden });
+    } else {
+      appConfig.custom_devices = (appConfig.custom_devices || []).filter((d) => d !== name);
+      await apiPost("/api/config", { custom_devices: appConfig.custom_devices });
+    }
     await refreshHub();
     await syncOpenVisualReport();
-    showToast(`已移除自定义设备：${name}`);
+    showToast(isPreset ? `已移除预设设备：${name}（可随时恢复）` : `已移除自定义设备：${name}`);
+  }
+
+  async function restorePresetDevice(name) {
+    if (!name || !DEFAULT_DEVICES.includes(name)) return;
+    appConfig.hidden_devices = (appConfig.hidden_devices || []).filter((d) => d !== name);
+    await apiPost("/api/config", { hidden_devices: appConfig.hidden_devices });
+    await refreshHub();
+    await syncOpenVisualReport();
+    showToast(`已恢复预设设备：${name}`);
+  }
+
+  async function restoreAllPresetDevices() {
+    appConfig.hidden_devices = [];
+    await apiPost("/api/config", { hidden_devices: [] });
+    await refreshHub();
+    await syncOpenVisualReport();
+    showToast("已恢复全部预设设备");
   }
 
   async function syncOpenVisualReport() {
@@ -573,7 +661,7 @@
     if (!summary.ok) return;
     lastSummaryData = summary;
 
-    const customSet = new Set(appConfig?.custom_devices || []);
+    const canDelete = DEVICES.length > 1;
     let html = "";
     for (const light of LIGHTS) {
       const lightLabel = formatLightLabel(light, true);
@@ -581,8 +669,10 @@
       html += `<table><thead><tr><th>设备</th><th>VA 静态视敏度 (3)</th><th>DVA 动态拖影 (3)</th><th>CS 对比度 (3)</th><th>CV 色觉 (2)</th></tr></thead><tbody>`;
       for (const dev of DEVICES) {
         const rec = summary.counts?.[light]?.[dev] || { VA: [], DVA: [], CS: [], CV: [] };
-        const delBtn = customSet.has(dev) && !DEFAULT_DEVICES.includes(dev)
-          ? `<button type="button" class="custom-dev-del" data-remove-device="${escXml(dev)}" title="移除自定义设备 ${escXml(dev)}">×</button>`
+        const isPreset = DEFAULT_DEVICES.includes(dev);
+        const delTitle = isPreset ? `移除预设设备 ${dev}（随时可恢复）` : `移除自定义设备 ${dev}`;
+        const delBtn = canDelete
+          ? `<button type="button" class="custom-dev-del" data-remove-device="${escXml(dev)}" title="${escXml(delTitle)}">×</button>`
           : "";
         html += `<tr><td><span class="dev-name-cell"><b>${escXml(dev)}</b>${delBtn}</span></td>`;
         for (const ttype of ["VA", "DVA", "CS", "CV"]) {
@@ -609,7 +699,7 @@
     container.querySelectorAll("[data-remove-device]").forEach((btn) => {
       btn.addEventListener("click", (e) => {
         e.stopPropagation();
-        removeCustomDevice(btn.dataset.removeDevice);
+        removeDevice(btn.dataset.removeDevice);
       });
     });
 
@@ -697,6 +787,16 @@
       showToast(`设备 ${name} 已在列表中`);
       return;
     }
+    // If user re-enters a hidden preset device, restore it cleanly
+    if (DEFAULT_DEVICES.includes(name) && getHiddenPresetSet().has(name)) {
+      appConfig.hidden_devices = (appConfig.hidden_devices || []).filter((d) => d !== name);
+      await apiPost("/api/config", { hidden_devices: appConfig.hidden_devices });
+      inp.value = "";
+      await refreshHub();
+      await syncOpenVisualReport();
+      showToast(`已恢复预设设备：${name}`);
+      return;
+    }
     appConfig.custom_devices = [...(appConfig.custom_devices || []), name];
     await apiPost("/api/config", { custom_devices: appConfig.custom_devices });
     inp.value = "";
@@ -716,8 +816,9 @@
   function buildSummaryCsvText(summary) {
     const lines = ["Light,Metric,Device,N_runs,Median,Min,Max,ISMAR26_Ref_Median"];
     const mapType = { VA: "logMAR", DVA: "DVA_logMAR", CS: "logCS", CV: "TES" };
+    const hiddenSet = getHiddenPresetSet();
     for (const light of LIGHTS) {
-      const devList = Array.from(new Set([...DEVICES, ...Object.keys(summary?.counts?.[light] || {})]));
+      const devList = Array.from(new Set([...DEVICES, ...Object.keys(summary?.counts?.[light] || {})])).filter((d) => !hiddenSet.has(d));
       for (const ttype of ["VA", "DVA", "CS", "CV"]) {
         const mKey = mapType[ttype];
         for (const dev of devList) {
@@ -799,11 +900,23 @@
   $("btn-detect-display").addEventListener("click", () => detectCurrentDisplay(true));
 
   // ---------- In-Browser Visual Report & Pure-SVG Charts ----------
+  const ALL_METRICS = [
+    { key: "VA", refKey: "logMAR", title: "静态视敏度 VA", short: "VA 静态视敏度", unit: "logMAR", dir: "越低越好 ↓" },
+    { key: "DVA", refKey: "DVA_logMAR", title: "动态拖影 DVA", short: "DVA 动态拖影", unit: "logMAR", dir: "越低越好 ↓" },
+    { key: "CS", refKey: "logCS", title: "对比敏感度 CS", short: "CS 对比敏感度", unit: "logCS", dir: "越高越好 ↑" },
+    { key: "CV", refKey: "TES", title: "色觉排序 CV", short: "CV 色觉排序", unit: "TES", dir: "越低越好 ↓" },
+  ];
+
   const REPORT_STATE = {
     light: "Normal",
     isDemo: false,
     summary: null,
     localNoteHtml: "",
+    layoutMode: "auto",     // "auto" | "grid2" | "row" | "stack"
+    selectedMetrics: null,  // Set<string>
+    selectedDevices: null,  // Set<string>
+    knownDevices: [],       // tracks previously seen devices so newly added custom devices auto-check
+    lastAutoCols: null,
   };
 
   const DEVICE_PALETTE = {
@@ -812,7 +925,7 @@
     "Quest 3": "#2C4A7A",
     "Pico Space Pro": "#C93B22",
   };
-  const EXTRA_PALETTE = ["#B06E18", "#6B4C7A", "#0F766E", "#9F1239", "#4D7C0F"];
+  const EXTRA_PALETTE = ["#B06E18", "#6B4C7A", "#0F766E", "#9F1239", "#4D7C0F", "#0369A1", "#9333EA"];
 
   function getDeviceColor(dev, idx = 0) {
     if (DEVICE_PALETTE[dev]) return DEVICE_PALETTE[dev];
@@ -834,16 +947,34 @@
     return sortedArr.length % 2 === 1 ? sortedArr[mid] : (sortedArr[mid - 1] + sortedArr[mid]) / 2;
   }
 
-  function splitDeviceLabel(dev) {
+  function splitDeviceLabel(dev, maxChars = 10) {
     if (dev === "eyes") return ["eyes", "裸眼"];
-    if (dev.length <= 10) return [dev, ""];
-    const parts = dev.split(" ");
+    if (dev.length <= maxChars) return [dev, ""];
+    const parts = dev.split(/\s+/).filter(Boolean);
     if (parts.length >= 2) {
-      const last = parts[parts.length - 1];
-      const first = parts.slice(0, -1).join(" ");
-      if (first.length <= 10) return [first, last];
+      // Choose the cleanest word-boundary split minimizing max line length
+      let bestSplit = 1;
+      let bestScore = Infinity;
+      for (let i = 1; i < parts.length; i++) {
+        const a = parts.slice(0, i).join(" ");
+        const b = parts.slice(i).join(" ");
+        const score = Math.max(a.length, b.length) + Math.abs(a.length - b.length) * 0.15;
+        if (score < bestScore) {
+          bestScore = score;
+          bestSplit = i;
+        }
+      }
+      let l1 = parts.slice(0, bestSplit).join(" ");
+      let l2 = parts.slice(bestSplit).join(" ");
+      const cap = Math.max(maxChars + 2, 10);
+      if (l1.length > cap) l1 = l1.slice(0, cap - 1) + "…";
+      if (l2.length > cap) l2 = l2.slice(0, cap - 1) + "…";
+      return [l1, l2];
     }
-    return [dev.slice(0, 9), dev.slice(9, 18)];
+    const line1 = dev.slice(0, maxChars);
+    const rest = dev.slice(maxChars);
+    const line2 = rest.length > maxChars ? rest.slice(0, maxChars - 1) + "…" : rest;
+    return [line1, line2];
   }
 
   function buildDemoSummary() {
@@ -871,16 +1002,19 @@
 
   function collectLightStats(summary, light, isDemo = false) {
     const lightMap = summary?.counts?.[light] || {};
+    const hiddenSet = isDemo ? new Set() : getHiddenPresetSet();
     const customSet = new Set(!isDemo && Array.isArray(appConfig?.custom_devices) ? appConfig.custom_devices : []);
     const orderedDevs = [];
     const seen = new Set();
     for (const d of DEVICES) {
+      if (hiddenSet.has(d)) continue;
       if (lightMap[d] || customSet.has(d)) {
         orderedDevs.push(d);
         seen.add(d);
       }
     }
     for (const d of Object.keys(lightMap)) {
+      if (hiddenSet.has(d)) continue;
       if (!seen.has(d)) {
         orderedDevs.push(d);
         seen.add(d);
@@ -915,6 +1049,41 @@
       if (devHasAny || customSet.has(dev)) activeDevices.push(dev);
     }
     return { activeDevices, stats, totalRuns, hasDva };
+  }
+
+  function resolveReportGrid(metricCount, deviceCount, layoutMode, containerWidth) {
+    const mCount = Math.max(1, metricCount);
+    const dCount = Math.max(1, deviceCount);
+    const usableW = Math.max(580, Math.min(1240, containerWidth || 1140));
+
+    let cols = 1;
+    if (mCount === 1) {
+      cols = 1;
+    } else if (layoutMode === "stack") {
+      cols = 1;
+    } else if (layoutMode === "row") {
+      cols = mCount;
+    } else if (layoutMode === "grid2") {
+      cols = Math.min(2, mCount);
+    } else {
+      // Automatic adaptive grid: maximize legibility without squeezing panels or forcing awkward scroll
+      if (mCount === 4) {
+        if (dCount >= 8 || usableW < 760) cols = 1;
+        else if (dCount <= 3 && usableW >= 1100) cols = 4;
+        else cols = 2;
+      } else if (mCount === 3) {
+        if (dCount >= 8 || usableW < 740) cols = 1;
+        else if (dCount <= 4 && usableW >= 1040) cols = 3;
+        else cols = 2;
+      } else {
+        // mCount === 2
+        cols = dCount >= 8 || usableW < 740 ? 1 : 2;
+      }
+    }
+
+    const rows = Math.ceil(mCount / cols);
+    const label = cols === 1 && mCount > 1 ? `${mCount}×1 竖排` : rows === 1 ? `1×${cols}` : `${rows}×${cols}`;
+    return { cols, rows, label };
   }
 
   function computeNiceAxis(values, metricKey) {
@@ -962,19 +1131,22 @@
     return v.toFixed(3);
   }
 
-  function buildReportTakeaways(data, light) {
-    const { activeDevices, stats, hasDva } = data;
-    const headsets = activeDevices.filter((d) => d !== "eyes");
+  function buildReportTakeaways(data, light, visibleMetricKeys = null, visibleDeviceList = null) {
+    const { stats } = data;
+    const devs = visibleDeviceList || data.activeDevices;
+    const mSet = visibleMetricKeys ? new Set(visibleMetricKeys) : new Set(["VA", "DVA", "CS", "CV"]);
+    const headsets = devs.filter((d) => d !== "eyes");
+    const hasEyes = devs.includes("eyes");
     const cards = [];
     const bullets = [];
 
     // 1. Static VA
-    const vaHeadsets = headsets.filter((d) => stats.VA[d]);
+    const vaHeadsets = mSet.has("VA") ? headsets.filter((d) => stats.VA[d]) : [];
     if (vaHeadsets.length) {
       vaHeadsets.sort((a, b) => stats.VA[a].med - stats.VA[b].med);
       const best = vaHeadsets[0];
       const bestVal = stats.VA[best].med;
-      const eyeVal = stats.VA.eyes?.med;
+      const eyeVal = hasEyes ? stats.VA.eyes?.med : null;
       const gapStr = eyeVal != null ? `较裸眼高 ${(bestVal - eyeVal).toFixed(2)} logMAR` : `最佳透视清晰度`;
       cards.push({
         cls: "green",
@@ -986,8 +1158,8 @@
     }
 
     // 2. DVA motion blur
-    const dvaHeadsets = headsets.filter((d) => stats.DVA[d]);
-    if (hasDva && dvaHeadsets.length) {
+    const dvaHeadsets = mSet.has("DVA") ? headsets.filter((d) => stats.DVA[d]) : [];
+    if (dvaHeadsets.length) {
       dvaHeadsets.sort((a, b) => stats.DVA[a].med - stats.DVA[b].med);
       const best = dvaHeadsets[0];
       const bestVal = stats.DVA[best].med;
@@ -1002,12 +1174,12 @@
     }
 
     // 3. Contrast Sensitivity
-    const csHeadsets = headsets.filter((d) => stats.CS[d]);
+    const csHeadsets = mSet.has("CS") ? headsets.filter((d) => stats.CS[d]) : [];
     if (csHeadsets.length) {
       csHeadsets.sort((a, b) => stats.CS[b].med - stats.CS[a].med);
       const best = csHeadsets[0];
       const bestVal = stats.CS[best].med;
-      const eyeVal = stats.CS.eyes?.med;
+      const eyeVal = hasEyes ? stats.CS.eyes?.med : null;
       const retStr = eyeVal && eyeVal > 0 ? `保留裸眼 ${Math.round((bestVal / eyeVal) * 100)}% 对比度` : `最高物理对比敏感度`;
       cards.push({
         cls: "",
@@ -1019,7 +1191,7 @@
     }
 
     // 4. Color Vision
-    const cvHeadsets = headsets.filter((d) => stats.CV[d]);
+    const cvHeadsets = mSet.has("CV") ? headsets.filter((d) => stats.CV[d]) : [];
     if (cvHeadsets.length) {
       cvHeadsets.sort((a, b) => stats.CV[a].med - stats.CV[b].med);
       const best = cvHeadsets[0];
@@ -1035,14 +1207,13 @@
       bullets.push(`色觉辨别 CV：${best} 误差最低 (TES ${Math.round(bestVal)})${cvHeadsets.length > 1 ? `，领先末位 ${worst} ${Math.round(stats.CV[worst].med - bestVal)} 分` : ""}。`);
     }
 
-    if (!cards.length && activeDevices.length) {
+    if (!cards.length && devs.length) {
       cards.push({
         cls: "",
         kicker: `${light} 光照记录汇总`,
-        main: `已采集 ${activeDevices.join(" / ")}`,
-        sub: "补充更多头显数据后将自动生成横向胜出结论",
+        main: `当前已选 ${devs.length} 台设备`,
+        sub: "勾选含实测数据的头显与测试项即可自动生成横向胜出结论",
       });
-      bullets.push(`已完成 ${activeDevices.join("、")} 在 ${light} 光照下的采集，可继续补充其他头显进行横向对比。`);
     }
     return { cards, bullets: bullets.slice(0, 3) };
   }
@@ -1057,32 +1228,44 @@
     return `${luxStr} · ${calStr}`;
   }
 
-  function buildDesktopReportSvg(data, light, isDemo) {
-    const { activeDevices, stats } = data;
-    // Always include all 4 benchmark dimensions (VA, DVA motion blur, CS, CV)
-    const metrics = [
-      { key: "VA", refKey: "logMAR", title: "静态视敏度 VA", unit: "logMAR", dir: "越低越好 ↓" },
-      { key: "DVA", refKey: "DVA_logMAR", title: "动态拖影 DVA", unit: "logMAR", dir: "越低越好 ↓" },
-      { key: "CS", refKey: "logCS", title: "对比敏感度 CS", unit: "logCS", dir: "越高越好 ↑" },
-      { key: "CV", refKey: "TES", title: "色觉排序 CV", unit: "TES", dir: "越低越好 ↓" },
-    ];
+  function buildDesktopReportSvg(data, light, isDemo, opts = {}) {
+    const { stats } = data;
+    const metrics = opts.visibleMetrics && opts.visibleMetrics.length ? opts.visibleMetrics : ALL_METRICS;
+    const visibleDevices = opts.visibleDevices && opts.visibleDevices.length ? opts.visibleDevices : data.activeDevices;
+    const allColorIndex = new Map(data.activeDevices.map((d, i) => [d, i]));
+    const grid = opts.grid || resolveReportGrid(metrics.length, visibleDevices.length, "auto", 1160);
+    const { cols, rows } = grid;
 
-    const marginX = 40;
-    const gap = 16;
-    // Scale width cleanly when custom devices push total device count above 4
-    const minPanelW = Math.max(264, 66 + Math.max(activeDevices.length, 4) * 56);
-    const W = Math.max(1200, marginX * 2 + gap * (metrics.length - 1) + minPanelW * metrics.length);
-    const H = 650;
+    const marginX = 36;
+    const gapX = 18;
+    const gapY = 18;
+    const slotMin = visibleDevices.length >= 7 ? 58 : 66;
+    const minPanelW = Math.max(276, 68 + Math.max(visibleDevices.length, 3) * slotMin);
+    const W = Math.max(1160, marginX * 2 + gapX * (cols - 1) + minPanelW * cols);
+
+    const panelW = (W - marginX * 2 - gapX * (cols - 1)) / cols;
+    const panelTopY = 104;
+    const panelH = rows === 1 ? 448 : rows === 2 ? 368 : 316;
+    const panelsTotalH = rows * panelH + (rows - 1) * gapY;
+    const footerLineY = panelTopY + panelsTotalH + 22;
+    const H = footerLineY + 40;
+
+    // Count runs across currently displayed metrics & devices
+    let shownRuns = 0;
+    for (const m of metrics) {
+      for (const dev of visibleDevices) {
+        if (stats[m.key]?.[dev]) shownRuns += stats[m.key][dev].n;
+      }
+    }
 
     const fontSans = "'Segoe UI', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif";
     const fontMono = "ui-monospace, Consolas, Menlo, monospace";
     const lightZh = light === "Normal" ? "Normal 正常光" : "Low 低光";
     const metaText = getCalibrationMetaText(light, isDemo);
     const dateStr = nowTimestamp24h().slice(0, 10).replace(/_/g, "-");
-
-    const panelW = (W - marginX * 2 - gap * (metrics.length - 1)) / metrics.length;
-    const panelY = 108;
-    const panelH = 468;
+    const devSummaryText = visibleDevices.length <= 6
+      ? visibleDevices.join("  /  ")
+      : `${visibleDevices.slice(0, 5).join("  /  ")} 等 ${visibleDevices.length} 台设备`;
 
     const parts = [];
     parts.push(`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">`);
@@ -1091,42 +1274,48 @@
     parts.push(`<rect x="0" y="0" width="${W}" height="5" fill="#C93B22" />`);
 
     // Header
-    parts.push(`<text x="${marginX}" y="34" font-family="${fontMono}" font-size="11" font-weight="700" letter-spacing="1.4" fill="#757066">VST VISUAL PERCEPTION BENCHMARK · IN-BROWSER REPORT</text>`);
-    parts.push(`<text x="${marginX}" y="68" font-family="${fontSans}" font-size="24" font-weight="800" fill="#1E1D1B">跨设备视觉感知对比报告 · ${escXml(lightZh)}</text>`);
-    parts.push(`<text x="${marginX}" y="90" font-family="${fontSans}" font-size="12.5" fill="#6E695F">受试设备：${escXml(activeDevices.join("  /  "))} · 双眼 Both · 共 ${data.totalRuns} 次有效采集</text>`);
+    parts.push(`<text x="${marginX}" y="33" font-family="${fontMono}" font-size="11" font-weight="700" letter-spacing="1.4" fill="#757066">VST VISUAL PERCEPTION BENCHMARK · IN-BROWSER REPORT</text>`);
+    parts.push(`<text x="${marginX}" y="66" font-family="${fontSans}" font-size="24" font-weight="800" fill="#1E1D1B">跨设备视觉感知对比报告 · ${escXml(lightZh)}</text>`);
+    parts.push(`<text x="${marginX}" y="88" font-family="${fontSans}" font-size="12.5" fill="#6E695F">受试设备：${escXml(devSummaryText)} · 双眼 Both · 共 ${shownRuns} 次有效采集</text>`);
 
     // Top-right badge
-    parts.push(`<text x="${W - marginX}" y="48" text-anchor="end" font-family="${fontSans}" font-size="12.5" font-weight="700" fill="${isDemo ? "#B45309" : "#1D5B47"}">${escXml(metaText)}</text>`);
-    parts.push(`<text x="${W - marginX}" y="70" text-anchor="end" font-family="${fontMono}" font-size="11.5" fill="#757066">${escXml(dateStr)}</text>`);
+    parts.push(`<text x="${W - marginX}" y="46" text-anchor="end" font-family="${fontSans}" font-size="12.5" font-weight="700" fill="${isDemo ? "#B45309" : "#1D5B47"}">${escXml(metaText)}</text>`);
+    parts.push(`<text x="${W - marginX}" y="68" text-anchor="end" font-family="${fontMono}" font-size="11.5" fill="#757066">${escXml(dateStr)} · ${escXml(grid.label)}</text>`);
 
-    // Panels
+    // Multi-row adaptive panels
     metrics.forEach((m, mi) => {
-      const px = marginX + mi * (panelW + gap);
-      const py = panelY;
+      const r = Math.floor(mi / cols);
+      const c = mi % cols;
+      const itemsInRow = Math.min(cols, metrics.length - r * cols);
+      const rowStartX = itemsInRow < cols
+        ? (W - (itemsInRow * panelW + (itemsInRow - 1) * gapX)) / 2
+        : marginX;
+      const px = rowStartX + c * (panelW + gapX);
+      const py = panelTopY + r * (panelH + gapY);
 
-      parts.push(`<rect x="${px}" y="${py}" width="${panelW}" height="${panelH}" rx="6" fill="#FAF8F3" stroke="#DDD6C7" stroke-width="1.2" />`);
-      parts.push(`<text x="${px + 16}" y="${py + 28}" font-family="${fontSans}" font-size="15" font-weight="800" fill="#1E1D1B">${escXml(m.title)}</text>`);
-      parts.push(`<text x="${px + panelW - 14}" y="${py + 27}" text-anchor="end" font-family="${fontSans}" font-size="11" font-weight="700" fill="#757066">${escXml(m.unit)} · ${escXml(m.dir)}</text>`);
-      parts.push(`<line x1="${px + 14}" y1="${py + 40}" x2="${px + panelW - 14}" y2="${py + 40}" stroke="#E6E0D3" stroke-width="1" />`);
+      parts.push(`<rect x="${px.toFixed(1)}" y="${py.toFixed(1)}" width="${panelW.toFixed(1)}" height="${panelH}" rx="6" fill="#FAF8F3" stroke="#DDD6C7" stroke-width="1.2" />`);
+      parts.push(`<text x="${(px + 16).toFixed(1)}" y="${(py + 28).toFixed(1)}" font-family="${fontSans}" font-size="15" font-weight="800" fill="#1E1D1B">${escXml(m.title)}</text>`);
+      parts.push(`<text x="${(px + panelW - 14).toFixed(1)}" y="${(py + 27).toFixed(1)}" text-anchor="end" font-family="${fontSans}" font-size="11" font-weight="700" fill="#757066">${escXml(m.unit)} · ${escXml(m.dir)}</text>`);
+      parts.push(`<line x1="${(px + 14).toFixed(1)}" y1="${(py + 40).toFixed(1)}" x2="${(px + panelW - 14).toFixed(1)}" y2="${(py + 40).toFixed(1)}" stroke="#E6E0D3" stroke-width="1" />`);
 
       // Collect all values for Y-axis scaling
       const allVals = [];
-      for (const dev of activeDevices) {
+      for (const dev of visibleDevices) {
         const s = stats[m.key][dev];
         if (s) allVals.push(s.min, s.med, s.max);
         const ref = ISMAR_BASELINES[light]?.[m.refKey]?.[dev];
         if (ref != null) allVals.push(ref);
       }
 
-      const plotL = px + 46;
-      const plotR = px + panelW - 16;
-      const plotT = py + 62;
+      const plotL = px + 48;
+      const plotR = px + panelW - 18;
+      const plotT = py + 58;
       const plotB = py + panelH - 64;
       const plotW = plotR - plotL;
       const plotH = plotB - plotT;
 
       if (!allVals.length) {
-        parts.push(`<text x="${px + panelW / 2}" y="${py + panelH / 2}" text-anchor="middle" font-family="${fontSans}" font-size="13" fill="#8C867B">暂无 ${escXml(m.key)} 测试数据</text>`);
+        parts.push(`<text x="${(px + panelW / 2).toFixed(1)}" y="${(py + panelH / 2).toFixed(1)}" text-anchor="middle" font-family="${fontSans}" font-size="13" fill="#8C867B">暂无 ${escXml(m.key)} 测试数据</text>`);
         return;
       }
 
@@ -1138,30 +1327,34 @@
         const y = yMap(tk);
         if (y < plotT - 2 || y > plotB + 2) continue;
         const isZero = Math.abs(tk) < 1e-9;
-        parts.push(`<line x1="${plotL}" y1="${y.toFixed(1)}" x2="${plotR}" y2="${y.toFixed(1)}" stroke="${isZero ? "#C6BFAF" : "#E6E0D3"}" stroke-width="${isZero ? 1.2 : 1}" ${isZero ? "" : 'stroke-dasharray="3,3"'} />`);
+        parts.push(`<line x1="${plotL.toFixed(1)}" y1="${y.toFixed(1)}" x2="${plotR.toFixed(1)}" y2="${y.toFixed(1)}" stroke="${isZero ? "#C6BFAF" : "#E6E0D3"}" stroke-width="${isZero ? 1.2 : 1}" ${isZero ? "" : 'stroke-dasharray="3,3"'} />`);
         const lbl = m.key === "CV" ? String(Math.round(tk)) : tk.toFixed(Math.abs(tk) >= 10 ? 0 : 2);
-        parts.push(`<text x="${plotL - 7}" y="${(y + 4).toFixed(1)}" text-anchor="end" font-family="${fontMono}" font-size="10.5" fill="#757066">${lbl}</text>`);
+        parts.push(`<text x="${(plotL - 8).toFixed(1)}" y="${(y + 4).toFixed(1)}" text-anchor="end" font-family="${fontMono}" font-size="10.5" fill="#757066">${lbl}</text>`);
       }
 
       // Baseline axis
-      parts.push(`<line x1="${plotL}" y1="${plotB}" x2="${plotR}" y2="${plotB}" stroke="#BEB6A6" stroke-width="1.2" />`);
+      parts.push(`<line x1="${plotL.toFixed(1)}" y1="${plotB.toFixed(1)}" x2="${plotR.toFixed(1)}" y2="${plotB.toFixed(1)}" stroke="#BEB6A6" stroke-width="1.2" />`);
 
       // Devices
-      const count = activeDevices.length;
+      const count = visibleDevices.length;
       const slotW = plotW / Math.max(count, 1);
+      const maxChars = slotW >= 90 ? 12 : slotW >= 72 ? 10 : slotW >= 58 ? 8 : 7;
+      const fontSizeLbl = slotW >= 86 ? 12 : slotW >= 68 ? 11 : 10;
+      const valFontSize = slotW >= 72 ? 11.5 : 10.5;
+      const dotR = slotW >= 72 ? 7.2 : 6.2;
 
-      activeDevices.forEach((dev, di) => {
+      visibleDevices.forEach((dev, di) => {
         const cx = plotL + slotW * (di + 0.5);
-        const col = getDeviceColor(dev, di);
+        const col = getDeviceColor(dev, allColorIndex.get(dev) ?? di);
         const s = stats[m.key][dev];
         const ref = ISMAR_BASELINES[light]?.[m.refKey]?.[dev];
 
         // ISMAR 2026 baseline hollow diamond
         if (ref != null) {
           const ry = yMap(ref);
-          const rx = s ? cx + Math.min(13, slotW * 0.16) : cx;
-          const r = 5.2;
-          parts.push(`<polygon points="${rx.toFixed(1)},${(ry - r).toFixed(1)} ${(rx + r).toFixed(1)},${ry.toFixed(1)} ${rx.toFixed(1)},${(ry + r).toFixed(1)} ${(rx - r).toFixed(1)},${ry.toFixed(1)}" fill="#FAF8F3" stroke="#757066" stroke-width="1.7" />`);
+          const rx = s ? cx + Math.min(14, slotW * 0.16) : cx;
+          const dr = 5.2;
+          parts.push(`<polygon points="${rx.toFixed(1)},${(ry - dr).toFixed(1)} ${(rx + dr).toFixed(1)},${ry.toFixed(1)} ${rx.toFixed(1)},${(ry + dr).toFixed(1)} ${(rx - dr).toFixed(1)},${ry.toFixed(1)}" fill="#FAF8F3" stroke="#757066" stroke-width="1.7" />`);
         }
 
         // User measured range + median
@@ -1175,11 +1368,11 @@
             parts.push(`<line x1="${(cx - 6).toFixed(1)}" y1="${yMin.toFixed(1)}" x2="${(cx + 6).toFixed(1)}" y2="${yMin.toFixed(1)}" stroke="${col}" stroke-width="1.8" stroke-opacity="0.65" />`);
             parts.push(`<line x1="${(cx - 6).toFixed(1)}" y1="${yMax.toFixed(1)}" x2="${(cx + 6).toFixed(1)}" y2="${yMax.toFixed(1)}" stroke="${col}" stroke-width="1.8" stroke-opacity="0.65" />`);
           }
-          parts.push(`<circle cx="${cx.toFixed(1)}" cy="${yMed.toFixed(1)}" r="7.2" fill="${col}" stroke="#FAF8F3" stroke-width="2" />`);
+          parts.push(`<circle cx="${cx.toFixed(1)}" cy="${yMed.toFixed(1)}" r="${dotR}" fill="${col}" stroke="#FAF8F3" stroke-width="2" />`);
           let valY = Math.max(plotT + 10, topY - 11);
           if (ref != null) {
             const ry = yMap(ref);
-            if (Math.abs(valY - ry) < 13 && Math.abs(cx - (cx + Math.min(13, slotW * 0.16))) < 20) {
+            if (Math.abs(valY - ry) < 13 && Math.abs(cx - (cx + Math.min(14, slotW * 0.16))) < 20) {
               const bottomY = Math.max(yMin, yMax, yMed);
               if (bottomY + 20 < plotB) {
                 valY = bottomY + 19;
@@ -1188,17 +1381,16 @@
               }
             }
           }
-          parts.push(`<text x="${cx.toFixed(1)}" y="${valY.toFixed(1)}" text-anchor="middle" font-family="${fontMono}" font-size="11.5" font-weight="700" fill="${col}">${escXml(fmtMetricVal(m.key, s.med))}</text>`);
+          parts.push(`<text x="${cx.toFixed(1)}" y="${valY.toFixed(1)}" text-anchor="middle" font-family="${fontMono}" font-size="${valFontSize}" font-weight="700" fill="${col}">${escXml(fmtMetricVal(m.key, s.med))}</text>`);
         } else {
           parts.push(`<text x="${cx.toFixed(1)}" y="${(plotB - 10).toFixed(1)}" text-anchor="middle" font-family="${fontMono}" font-size="10" fill="#B0A99C">—</text>`);
         }
 
         // X-axis multi-line label + n count
-        const [l1, l2] = splitDeviceLabel(dev);
-        const fontSizeLbl = count >= 5 || metrics.length === 4 ? 10.5 : 11.5;
-        parts.push(`<text x="${cx.toFixed(1)}" y="${plotB + 17}" text-anchor="middle" font-family="${fontSans}" font-size="${fontSizeLbl}" font-weight="700" fill="#1E1D1B">${escXml(l1)}</text>`);
+        const [l1, l2] = splitDeviceLabel(dev, maxChars);
+        parts.push(`<text x="${cx.toFixed(1)}" y="${(plotB + 17).toFixed(1)}" text-anchor="middle" font-family="${fontSans}" font-size="${fontSizeLbl}" font-weight="700" fill="#1E1D1B">${escXml(l1)}</text>`);
         if (l2) {
-          parts.push(`<text x="${cx.toFixed(1)}" y="${plotB + 31}" text-anchor="middle" font-family="${fontSans}" font-size="${fontSizeLbl}" font-weight="700" fill="#1E1D1B">${escXml(l2)}</text>`);
+          parts.push(`<text x="${cx.toFixed(1)}" y="${(plotB + 31).toFixed(1)}" text-anchor="middle" font-family="${fontSans}" font-size="${fontSizeLbl}" font-weight="700" fill="#1E1D1B">${escXml(l2)}</text>`);
         }
         const subLineY = l2 ? plotB + 46 : plotB + 33;
         let subText = s ? `n=${s.n}` : "未测";
@@ -1206,14 +1398,14 @@
           const dlt = s.med - stats.VA[dev].med;
           subText = `Δ${dlt >= 0 ? "+" : ""}${dlt.toFixed(2)}`;
         }
-        parts.push(`<text x="${cx.toFixed(1)}" y="${subLineY}" text-anchor="middle" font-family="${fontMono}" font-size="10" fill="#757066">${escXml(subText)}</text>`);
+        parts.push(`<text x="${cx.toFixed(1)}" y="${subLineY.toFixed(1)}" text-anchor="middle" font-family="${fontMono}" font-size="10" fill="#757066">${escXml(subText)}</text>`);
       });
     });
 
     // Footer legend
-    parts.push(`<line x1="${marginX}" y1="596" x2="${W - marginX}" y2="596" stroke="#D9D2C4" stroke-width="1" />`);
+    parts.push(`<line x1="${marginX}" y1="${footerLineY}" x2="${W - marginX}" y2="${footerLineY}" stroke="#D9D2C4" stroke-width="1" />`);
     let lx = marginX;
-    const ly = 622;
+    const ly = footerLineY + 25;
     parts.push(`<circle cx="${lx + 6}" cy="${ly - 4}" r="5.5" fill="#1E1D1B" />`);
     parts.push(`<text x="${lx + 18}" y="${ly}" font-family="${fontSans}" font-size="12" fill="#4E4A42">本次实测中位数</text>`);
     lx += 132;
@@ -1225,7 +1417,7 @@
 
     parts.push(`<text x="${W - marginX}" y="${ly}" text-anchor="end" font-family="${fontMono}" font-size="11" fill="#8A8478">VST Visual Perception Lab · Web Report</text>`);
     parts.push(`</svg>`);
-    return { svg: parts.join("\n"), width: W, height: H };
+    return { svg: parts.join("\n"), width: W, height: H, grid };
   }
 
   function exportSvgAsPng(svgString, filename, scale = 2) {
@@ -1301,6 +1493,8 @@
         REPORT_STATE.summary = buildDemoSummary();
         REPORT_STATE.isDemo = true;
         REPORT_STATE.light = "Normal";
+        REPORT_STATE.selectedDevices = null;
+        REPORT_STATE.knownDevices = [];
         renderVisualReportPanel();
         showToast("已加载示例数据预览（不会写入你的实测记录）");
       });
@@ -1316,17 +1510,58 @@
 
     const activeLight = REPORT_STATE.light;
     const activeData = activeLight === "Normal" ? normalData : lowData;
-    const { cards } = buildReportTakeaways(activeData, activeLight);
-    const builtChart = buildDesktopReportSvg(activeData, activeLight, REPORT_STATE.isDemo);
-    const svgStr = builtChart.svg;
-    const isWide = builtChart.width > 1200;
+    const availableDevices = activeData.activeDevices;
 
-    // Build summary table rows for active light
+    // Sync selected metrics (default all 4)
+    if (!REPORT_STATE.selectedMetrics || REPORT_STATE.selectedMetrics.size === 0) {
+      REPORT_STATE.selectedMetrics = new Set(ALL_METRICS.map((m) => m.key));
+    }
+
+    // Sync selected devices: auto-include newly added devices, drop removed ones
+    if (!REPORT_STATE.selectedDevices) {
+      REPORT_STATE.selectedDevices = new Set(availableDevices);
+    } else {
+      const knownSet = new Set(REPORT_STATE.knownDevices);
+      const availSet = new Set(availableDevices);
+      for (const d of availableDevices) {
+        if (!knownSet.has(d)) REPORT_STATE.selectedDevices.add(d);
+      }
+      for (const d of Array.from(REPORT_STATE.selectedDevices)) {
+        if (!availSet.has(d)) REPORT_STATE.selectedDevices.delete(d);
+      }
+      if (REPORT_STATE.selectedDevices.size === 0 && availableDevices.length) {
+        REPORT_STATE.selectedDevices = new Set(availableDevices);
+      }
+    }
+    REPORT_STATE.knownDevices = availableDevices.slice();
+
+    const visibleMetrics = ALL_METRICS.filter((m) => REPORT_STATE.selectedMetrics.has(m.key));
+    const visibleDevices = availableDevices.filter((d) => REPORT_STATE.selectedDevices.has(d));
+    const stageContainerW = Math.max(600, (out.clientWidth || 1180) - 42);
+    const grid = resolveReportGrid(visibleMetrics.length, visibleDevices.length, REPORT_STATE.layoutMode, stageContainerW);
+    REPORT_STATE.lastAutoCols = grid.cols;
+
+    const { cards } = buildReportTakeaways(
+      activeData,
+      activeLight,
+      visibleMetrics.map((m) => m.key),
+      visibleDevices
+    );
+    const builtChart = buildDesktopReportSvg(activeData, activeLight, REPORT_STATE.isDemo, {
+      visibleMetrics,
+      visibleDevices,
+      grid,
+    });
+    const svgStr = builtChart.svg;
+    const isWide = builtChart.width > stageContainerW + 30;
+
+    // Build summary table rows for active light & selected filters
     const mapType = { VA: "VA 静态视敏度 ↓", DVA: "DVA 动态拖影 ↓", CS: "CS 对比敏感度 ↑", CV: "CV 色觉排序 ↓" };
     const refKey = { VA: "logMAR", DVA: "DVA_logMAR", CS: "logCS", CV: "TES" };
     let rowsHtml = "";
-    for (const ttype of ["VA", "DVA", "CS", "CV"]) {
-      for (const dev of activeData.activeDevices) {
+    for (const m of visibleMetrics) {
+      const ttype = m.key;
+      for (const dev of visibleDevices) {
         const s = activeData.stats[ttype][dev];
         if (!s) continue;
         const ref = ISMAR_BASELINES[activeLight]?.[refKey[ttype]]?.[dev];
@@ -1343,6 +1578,9 @@
           <td class="muted">${deltaStr}</td>
         </tr>`;
       }
+    }
+    if (!rowsHtml) {
+      rowsHtml = `<tr><td colspan="7" class="muted" style="text-align:center;">当前筛选条件下暂无已测数据</td></tr>`;
     }
 
     const demoBannerHtml = REPORT_STATE.isDemo
@@ -1364,6 +1602,29 @@
           .join("")}</div>`
       : "";
 
+    const metricPillsHtml = ALL_METRICS.map((m) => {
+      const checked = REPORT_STATE.selectedMetrics.has(m.key);
+      const runCnt = visibleDevices.reduce((acc, d) => acc + (activeData.stats[m.key]?.[d]?.n || 0), 0);
+      const anyData = availableDevices.some((d) => Boolean(activeData.stats[m.key]?.[d]));
+      return `<label class="filter-pill ${checked ? "checked" : ""} ${!anyData ? "empty-metric" : ""}">
+        <input type="checkbox" data-filter-metric="${m.key}" ${checked ? "checked" : ""} />
+        <span>${escXml(m.short)}</span>
+        <span class="filter-pill-count">${runCnt}</span>
+      </label>`;
+    }).join("");
+
+    const devicePillsHtml = availableDevices.map((dev, idx) => {
+      const checked = REPORT_STATE.selectedDevices.has(dev);
+      const col = getDeviceColor(dev, idx);
+      const devRuns = ALL_METRICS.reduce((acc, m) => acc + (activeData.stats[m.key]?.[dev]?.n || 0), 0);
+      return `<label class="filter-pill ${checked ? "checked" : ""} ${devRuns === 0 ? "empty-metric" : ""}">
+        <input type="checkbox" data-filter-device="${escXml(dev)}" ${checked ? "checked" : ""} />
+        <span class="filter-dot" style="background:${col};"></span>
+        <span>${escXml(dev === "eyes" ? "eyes 裸眼" : dev)}</span>
+        <span class="filter-pill-count">${devRuns}</span>
+      </label>`;
+    }).join("");
+
     out.innerHTML = `
       ${demoBannerHtml}
       <div class="report-toolbar">
@@ -1372,7 +1633,13 @@
             <button type="button" class="seg-btn ${activeLight === "Normal" ? "active" : ""}" data-rep-light="Normal" ${!normalData.totalRuns ? "disabled" : ""}>Normal 正常光 (${normalData.totalRuns})</button>
             <button type="button" class="seg-btn ${activeLight === "Low" ? "active" : ""}" data-rep-light="Low" ${!lowData.totalRuns ? "disabled" : ""}>Low 低光 (${lowData.totalRuns})</button>
           </div>
-          <span class="muted" style="font-size:12px;">四维图表：VA · DVA 拖影 · CS · CV（含自定义设备，手机 9:16 长图仅由本地 <code>analyze.py</code> 生成）</span>
+          <div class="seg-control" role="tablist" aria-label="图表排版模式">
+            <button type="button" class="seg-btn ${REPORT_STATE.layoutMode === "auto" ? "active" : ""}" data-rep-layout="auto" title="根据设备数量、勾选指标数和窗口宽度自动选择最清晰网格">自动适应</button>
+            <button type="button" class="seg-btn ${REPORT_STATE.layoutMode === "grid2" ? "active" : ""}" data-rep-layout="grid2" title="双列 2×2 网格，单图更宽更清晰">2×2</button>
+            <button type="button" class="seg-btn ${REPORT_STATE.layoutMode === "row" ? "active" : ""}" data-rep-layout="row" title="全部面板横向单行并排">单行</button>
+            <button type="button" class="seg-btn ${REPORT_STATE.layoutMode === "stack" ? "active" : ""}" data-rep-layout="stack" title="每项测试独占整行，适合设备很多时查看">竖排</button>
+          </div>
+          <span class="layout-hint-badge" id="report-layout-badge">当前 ${escXml(grid.label)} · ${visibleMetrics.length}项×${visibleDevices.length}设备</span>
         </div>
         <div class="action-group">
           <button type="button" class="btn btn-sm btn-primary" id="btn-rep-dl-png">下载高清 PNG</button>
@@ -1380,10 +1647,28 @@
           <button type="button" class="btn btn-sm" id="btn-rep-dl-csv">下载 CSV</button>
         </div>
       </div>
+      <div class="report-filter-bar" id="report-filter-bar">
+        <div class="filter-row">
+          <span class="filter-label">显示测试</span>
+          <div class="filter-pills">${metricPillsHtml}</div>
+          <div class="filter-quick-actions">
+            <button type="button" class="btn-link-sm" id="btn-metrics-all">全选</button>
+            <button type="button" class="btn-link-sm" id="btn-metrics-nonempty">仅有数据</button>
+          </div>
+        </div>
+        <div class="filter-row">
+          <span class="filter-label">对比设备</span>
+          <div class="filter-pills">${devicePillsHtml}</div>
+          <div class="filter-quick-actions">
+            <button type="button" class="btn-link-sm" id="btn-devs-all">全选</button>
+            <button type="button" class="btn-link-sm" id="btn-devs-nonempty">仅有数据</button>
+          </div>
+        </div>
+      </div>
       ${takeawaysHtml}
       <div class="report-svg-stage ${isWide ? "wide-chart" : ""}" id="report-svg-stage">${svgStr}</div>
       <details class="report-details">
-        <summary>展开明细数据表（${escXml(activeLight)} 光照 · 对照 IEEE ISMAR 2026 基线）</summary>
+        <summary>展开明细数据表（${escXml(activeLight)} 光照 · 已选 ${visibleMetrics.length} 项测试 / ${visibleDevices.length} 台设备 · 对照 IEEE ISMAR 2026 基线）</summary>
         <div style="overflow-x:auto;">
           <table>
             <thead><tr><th>指标</th><th>设备</th><th>次数</th><th>中位数</th><th>范围 [Min, Max]</th><th>ISMAR 2026 基线</th><th>差值 Δ</th></tr></thead>
@@ -1393,13 +1678,77 @@
       </details>
       ${REPORT_STATE.localNoteHtml ? `<div class="report-local-note" id="report-local-note">${REPORT_STATE.localNoteHtml}</div>` : ""}`;
 
-    // Wire interactive switches & downloads
+    // Wire interactive switches, filters & downloads
     out.querySelectorAll("[data-rep-light]").forEach((btn) => {
       btn.addEventListener("click", () => {
         if (btn.disabled) return;
         REPORT_STATE.light = btn.dataset.repLight;
         renderVisualReportPanel();
       });
+    });
+    out.querySelectorAll("[data-rep-layout]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        REPORT_STATE.layoutMode = btn.dataset.repLayout;
+        renderVisualReportPanel();
+      });
+    });
+    out.querySelectorAll("[data-filter-metric]").forEach((cb) => {
+      cb.addEventListener("change", () => {
+        const key = cb.dataset.filterMetric;
+        if (cb.checked) {
+          REPORT_STATE.selectedMetrics.add(key);
+        } else {
+          if (REPORT_STATE.selectedMetrics.size <= 1) {
+            cb.checked = true;
+            showToast("至少保留 1 项测试指标");
+            return;
+          }
+          REPORT_STATE.selectedMetrics.delete(key);
+        }
+        renderVisualReportPanel();
+      });
+    });
+    out.querySelectorAll("[data-filter-device]").forEach((cb) => {
+      cb.addEventListener("change", () => {
+        const dev = cb.dataset.filterDevice;
+        if (cb.checked) {
+          REPORT_STATE.selectedDevices.add(dev);
+        } else {
+          if (REPORT_STATE.selectedDevices.size <= 1) {
+            cb.checked = true;
+            showToast("至少保留 1 台对比设备");
+            return;
+          }
+          REPORT_STATE.selectedDevices.delete(dev);
+        }
+        renderVisualReportPanel();
+      });
+    });
+    $("btn-metrics-all").addEventListener("click", () => {
+      REPORT_STATE.selectedMetrics = new Set(ALL_METRICS.map((m) => m.key));
+      renderVisualReportPanel();
+    });
+    $("btn-metrics-nonempty").addEventListener("click", () => {
+      const nonEmpty = ALL_METRICS.filter((m) => availableDevices.some((d) => Boolean(activeData.stats[m.key]?.[d]))).map((m) => m.key);
+      if (!nonEmpty.length) {
+        showToast("当前光照下暂无含数据的测试项");
+        return;
+      }
+      REPORT_STATE.selectedMetrics = new Set(nonEmpty);
+      renderVisualReportPanel();
+    });
+    $("btn-devs-all").addEventListener("click", () => {
+      REPORT_STATE.selectedDevices = new Set(availableDevices);
+      renderVisualReportPanel();
+    });
+    $("btn-devs-nonempty").addEventListener("click", () => {
+      const nonEmpty = availableDevices.filter((d) => ALL_METRICS.some((m) => Boolean(activeData.stats[m.key]?.[d])));
+      if (!nonEmpty.length) {
+        showToast("当前光照下暂无已测设备");
+        return;
+      }
+      REPORT_STATE.selectedDevices = new Set(nonEmpty);
+      renderVisualReportPanel();
     });
     $("btn-rep-dl-png").addEventListener("click", async () => {
       const dateTag = nowTimestamp24h().slice(0, 10);
@@ -1432,9 +1781,14 @@
   }
 
   $("btn-run-analyze").addEventListener("click", async () => {
+    const wasDemo = REPORT_STATE.isDemo;
     const summary = await apiGet("/api/recordings/summary");
     REPORT_STATE.summary = summary;
     REPORT_STATE.isDemo = false;
+    if (wasDemo) {
+      REPORT_STATE.selectedDevices = null;
+      REPORT_STATE.knownDevices = [];
+    }
     REPORT_STATE.localNoteHtml = isStaticMode ? "" : "正在同步调用本地 <code>analyze.py</code> 生成 300 DPI 学术图表...";
     renderVisualReportPanel();
     showToast("网页可视化对比报告已生成");
@@ -1564,10 +1918,23 @@
     }
   }
 
+  let reportResizeTimer = null;
   window.addEventListener("resize", () => {
     updateZoomBanner();
     const curE = Number($("cal-e-px-input")?.value || appConfig?.va_calibrated_e_px || 91);
     if (curE) updateVACalPreview(curE);
+    const out = $("analyze-output");
+    if (out && out.style.display !== "none" && REPORT_STATE.summary && REPORT_STATE.layoutMode === "auto") {
+      clearTimeout(reportResizeTimer);
+      reportResizeTimer = setTimeout(() => {
+        const mCnt = REPORT_STATE.selectedMetrics ? REPORT_STATE.selectedMetrics.size : ALL_METRICS.length;
+        const dCnt = REPORT_STATE.selectedDevices ? REPORT_STATE.selectedDevices.size : DEVICES.length;
+        const nextGrid = resolveReportGrid(mCnt, dCnt, "auto", Math.max(600, (out.clientWidth || 1180) - 42));
+        if (nextGrid.cols !== REPORT_STATE.lastAutoCols) {
+          renderVisualReportPanel();
+        }
+      }, 180);
+    }
   });
 
   function guessDefaultDiagonalInches(physW, physH) {

@@ -58,16 +58,19 @@ EXTRA_DEVICE_COLORS = ["#7c3aed", "#0891b2", "#be123c", "#4d7c0f", "#b45309"]
 
 
 def get_active_devices(cfg: dict[str, Any], ours_df: pd.DataFrame) -> tuple[list[str], list[str]]:
-    """Return (devices_ours, devices_plot) dynamically including user custom devices & recorded devices."""
+    """Return (devices_ours, devices_plot) dynamically respecting hidden presets & custom/recorded devices."""
     customs = [str(d).strip() for d in (cfg.get("custom_devices") or []) if str(d).strip()]
+    hidden = {str(d).strip() for d in (cfg.get("hidden_devices") or []) if str(d).strip()}
     recorded = [str(d).strip() for d in ours_df["device"].dropna().unique().tolist()] if not ours_df.empty else []
 
-    devices_ours = list(DEVICES_OURS)
+    devices_ours = [d for d in DEVICES_OURS if d not in hidden]
     for d in customs + recorded:
-        if d and d not in devices_ours:
+        if d and d not in hidden and d not in devices_ours:
             devices_ours.append(d)
+    if not devices_ours:
+        devices_ours = ["eyes"]
 
-    devices_plot = list(DEVICES_PLOT)
+    devices_plot = [d for d in DEVICES_PLOT if d not in hidden]
     for d in devices_ours:
         if d not in devices_plot:
             devices_plot.append(d)

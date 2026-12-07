@@ -303,6 +303,51 @@ html, body {
   color: var(--danger);
 }
 
+.preset-restore-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: #ffffff;
+  border: 1px dashed #b8c0cc;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.12s ease;
+}
+
+.preset-restore-chip:hover {
+  border-style: solid;
+  border-color: var(--accent);
+  color: var(--accent);
+  background: #eff6ff;
+}
+
+.btn-link-sm {
+  border: none;
+  background: transparent;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent);
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+
+.btn-link-sm:hover {
+  background: #eff6ff;
+}
+
+.device-bar-sep {
+  width: 1px;
+  height: 16px;
+  background: var(--border);
+  margin: 0 4px;
+}
+
 .dev-name-cell {
   display: inline-flex;
   align-items: center;
@@ -982,7 +1027,119 @@ code {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
+  gap: 8px 10px;
+}
+
+.layout-hint-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #ece8df;
+  color: #5d584f;
+  font-size: 11.5px;
+  font-weight: 600;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.report-filter-bar {
+  display: flex;
+  flex-direction: column;
   gap: 8px;
+  padding: 10px 14px;
+  margin-bottom: 14px;
+  background: #ffffff;
+  border: 1px solid #e2dcd0;
+  border-radius: 8px;
+}
+
+.filter-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+}
+
+.filter-row + .filter-row {
+  padding-top: 8px;
+  border-top: 1px dashed #eae5da;
+}
+
+.filter-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: #5d584f;
+  min-width: 60px;
+  flex-shrink: 0;
+}
+
+.filter-pills {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex: 1 1 320px;
+}
+
+.filter-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid #d9d3c7;
+  background: #f6f4ef;
+  color: #6b655c;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  user-select: none;
+  transition: all 0.12s ease;
+}
+
+.filter-pill input[type="checkbox"] {
+  margin: 0;
+  width: 13px;
+  height: 13px;
+  accent-color: #1e1d1b;
+  cursor: pointer;
+}
+
+.filter-pill.checked {
+  background: #ffffff;
+  border-color: #1e1d1b;
+  color: #1e1d1b;
+  box-shadow: 0 1px 2px rgba(30, 29, 27, 0.06);
+}
+
+.filter-pill.empty-metric {
+  opacity: 0.72;
+}
+
+.filter-pill:hover {
+  border-color: #8c867b;
+}
+
+.filter-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.filter-pill-count {
+  font-size: 11px;
+  font-weight: 600;
+  color: #8c867b;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.filter-quick-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  flex-shrink: 0;
 }
 
 .seg-control {

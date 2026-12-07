@@ -100,6 +100,8 @@ def default_config() -> dict[str, Any]:
         "spotread_path": discover_spotread(),
         "display_mode_flag": "l",  # Argyll -y l (LCD)
         "default_cs_curve": "srgb",  # Fallback EOTF when <2 grayscale meter points exist
+        "custom_devices": [],
+        "hidden_devices": [],
         "ambient": {
             "Normal": {"target_lux": 572.0, "measured_lux": None, "cct_k": None, "timestamp": None},
             "Low": {"target_lux": 117.0, "measured_lux": None, "cct_k": None, "timestamp": None},
@@ -554,10 +556,13 @@ def scan_recordings(cfg: dict[str, Any]) -> dict[str, Any]:
     """Scan recordings/ and return progress matrix + recent run summaries."""
     RECORDINGS_DIR.mkdir(parents=True, exist_ok=True)
     customs = [str(d).strip() for d in (cfg.get("custom_devices") or []) if str(d).strip()]
-    all_devices = list(DEVICES)
+    hidden = {str(d).strip() for d in (cfg.get("hidden_devices") or []) if str(d).strip()}
+    all_devices = [d for d in DEVICES if d not in hidden]
     for d in customs:
         if d not in all_devices:
             all_devices.append(d)
+    if not all_devices:
+        all_devices = ["eyes"]
     counts: dict[str, dict[str, dict[str, list[dict[str, Any]]]]] = {
         light: {dev: {"VA": [], "DVA": [], "CS": [], "CV": []} for dev in all_devices}
         for light in LIGHT_LEVELS

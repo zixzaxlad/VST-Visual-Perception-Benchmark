@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>VST Visual Perception Benchmark Lab</title>
-  <link rel="stylesheet" href="style.css?v=2" />
+  <link rel="stylesheet" href="style.css?v=3" />
 </head>
 <body>
   <header class="topbar">
@@ -84,14 +84,14 @@
             <h3>设备固件与显示器元数据记录</h3>
             <button class="btn btn-sm btn-primary" id="btn-save-meta">保存记录</button>
           </div>
-          <div class="meta-grid-3">
-            <label class="field">Vision Pro 系统版本
+          <div class="meta-grid-3" id="meta-fw-grid">
+            <label class="field" data-meta-device="Vision Pro">Vision Pro 系统版本
               <input type="text" id="meta-vp-fw" placeholder="visionOS 2.x" />
             </label>
-            <label class="field">Quest 3 系统版本
+            <label class="field" data-meta-device="Quest 3">Quest 3 系统版本
               <input type="text" id="meta-q3-fw" placeholder="Horizon OS v7x" />
             </label>
-            <label class="field">Pico Space Pro 版本
+            <label class="field" data-meta-device="Pico Space Pro">Pico Space Pro 版本
               <input type="text" id="meta-pico-fw" placeholder="PICO OS x.x" />
             </label>
           </div>
@@ -553,6 +553,6 @@
 
   <div id="toast" class="toast"></div>
 
-  <script src="app.js?v=12"></script>
+  <script src="app.js?v=13"></script>
 </body>
 </html>
