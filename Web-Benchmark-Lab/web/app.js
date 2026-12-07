@@ -755,18 +755,61 @@
     renderGrayscaleChart();
   }
 
-  function updateVACalPreview(px) {
-    const clamped = Math.max(20, Math.min(350, Number(px)));
-    $("cal-e-slider").value = clamped;
-    $("cal-e-px-input").value = clamped;
+  const CARD_WIDTH_MM = 85.6;
+  const CARD_HEIGHT_MM = 53.98;
+  const CARD_RADIUS_MM = 3.18;
+  const E_TARGET_MM = 24.0;
+
+  function setCalMode(mode) {
+    const isCard = mode === "card";
+    $("btn-cal-mode-card").classList.toggle("active", isCard);
+    $("btn-cal-mode-ruler").classList.toggle("active", !isCard);
+    $("cal-card-panel").style.display = isCard ? "block" : "none";
+    $("cal-ruler-panel").style.display = isCard ? "none" : "block";
+    const dpr = (window.devicePixelRatio || 1).toFixed(2);
+    $("cal-size-desc").innerHTML = isCard
+      ? `拿出一张标准<b>银行卡 / 身份证</b>（ISO 7810 标准尺寸 <b>85.60 × 53.98 mm</b>）贴在屏幕上，拖动下方滑块让卡片边框与实体卡完全重合，即自动同步 2.40 cm 视标像素。当前 <code>devicePixelRatio = <span id="cal-dpr">${dpr}</span></code>。`
+      : `严格对齐原论文：观距锁定 <b>1.00 m</b>，用直尺贴屏幕测量下方 <b>E 视标高度 = 2.40 cm</b>。当前 <code>devicePixelRatio = <span id="cal-dpr">${dpr}</span></code>。`;
+  }
+
+  $("btn-cal-mode-card").addEventListener("click", () => setCalMode("card"));
+  $("btn-cal-mode-ruler").addEventListener("click", () => setCalMode("ruler"));
+
+  function updateVACalPreview(ePx) {
+    const clampedE = Math.max(20, Math.min(350, Number(ePx)));
+    const pxPerMm = clampedE / E_TARGET_MM;
+    const cardW = pxPerMm * CARD_WIDTH_MM;
+    const cardH = pxPerMm * CARD_HEIGHT_MM;
+    const cardR = pxPerMm * CARD_RADIUS_MM;
+
+    // Sync Ruler E controls
+    $("cal-e-slider").value = clampedE.toFixed(1);
+    $("cal-e-px-input").value = clampedE.toFixed(1);
     const svg = $("cal-e-svg");
-    svg.setAttribute("width", clamped);
-    svg.setAttribute("height", clamped);
+    svg.setAttribute("width", clampedE.toFixed(1));
+    svg.setAttribute("height", clampedE.toFixed(1));
+
+    // Sync Bank Card controls (bidirectional!)
+    $("cal-card-slider").value = cardW.toFixed(1);
+    $("cal-card-px-input").value = cardW.toFixed(1);
+    const cardEl = $("cal-bank-card");
+    if (cardEl) {
+      cardEl.style.width = `${cardW.toFixed(1)}px`;
+      cardEl.style.height = `${cardH.toFixed(1)}px`;
+      cardEl.style.borderRadius = `${cardR.toFixed(1)}px`;
+    }
+
     const dpr = window.devicePixelRatio || 1;
-    $("cal-dpr").textContent = dpr.toFixed(2);
-    const physPx = clamped * dpr;
-    const vaAt00 = computeVisualAcuity(clamped * 0.0606, clamped, 0.024, 1.0);
-    $("cal-e-info").textContent = `当前 E 高度 = ${clamped.toFixed(1)} CSS px（物理像素 ${physPx.toFixed(1)} px），对应 1.00 m 观距下 2.40 cm 标靶；VA=1.0 (logMAR=0) 对应约 ${(clamped * 0.0606 * dpr).toFixed(1)} 个物理像素。`;
+    const dprEl = $("cal-dpr");
+    if (dprEl) dprEl.textContent = dpr.toFixed(2);
+    const physPx = clampedE * dpr;
+    const physPpi = pxPerMm * dpr * 25.4;
+    $("cal-e-info").textContent = `实测比例 ${pxPerMm.toFixed(2)} CSS px/mm（等效物理 ${physPpi.toFixed(0)} PPI）｜ 2.40 cm E = ${clampedE.toFixed(1)} CSS px（物理 ${physPx.toFixed(1)} px），VA=1.0 对应约 ${(clampedE * 0.0606 * dpr).toFixed(1)} 物理像素。`;
+  }
+
+  function updateFromCardWidthPx(cardW) {
+    const ePx = Number(cardW) * (E_TARGET_MM / CARD_WIDTH_MM);
+    updateVACalPreview(ePx);
   }
 
   $("cal-e-slider").addEventListener("input", (e) => updateVACalPreview(e.target.value));
@@ -774,11 +817,16 @@
   $("cal-e-minus").addEventListener("click", () => updateVACalPreview(Number($("cal-e-px-input").value) - 0.5));
   $("cal-e-plus").addEventListener("click", () => updateVACalPreview(Number($("cal-e-px-input").value) + 0.5));
 
+  $("cal-card-slider").addEventListener("input", (e) => updateFromCardWidthPx(e.target.value));
+  $("cal-card-px-input").addEventListener("input", (e) => updateFromCardWidthPx(e.target.value));
+  $("cal-card-minus").addEventListener("click", () => updateFromCardWidthPx(Number($("cal-card-px-input").value) - 1));
+  $("cal-card-plus").addEventListener("click", () => updateFromCardWidthPx(Number($("cal-card-px-input").value) + 1));
+
   $("btn-save-va-cal").addEventListener("click", async () => {
-    const px = Number($("cal-e-px-input").value);
+    const px = Number(Number($("cal-e-px-input").value).toFixed(2));
     appConfig.va_calibrated_e_px = px;
     await apiPost("/api/config", { va_calibrated_e_px: px });
-    showToast(`VA 尺寸校准已保存（2.40 cm = ${px} CSS px）`);
+    showToast(`尺寸校准已保存（2.40 cm = ${px} CSS px，银行卡宽 ${(px * CARD_WIDTH_MM / E_TARGET_MM).toFixed(1)} px）`);
   });
 
   $("btn-check-meter").addEventListener("click", checkMeterStatus);

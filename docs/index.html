@@ -183,27 +183,56 @@
           </div>
         </div>
 
-        <!-- VA Physical Ruler Calibration -->
+        <!-- VA Physical Size Calibration (Bank Card ISO-7810 + 2.40 cm Ruler) -->
         <div class="card">
           <div class="card-header">
-            <h2>2. 视敏度 (VA) 物理尺寸校准（2.40 cm）</h2>
+            <h2>2. 屏幕物理尺寸校准（银行卡 / 直尺）</h2>
             <button class="btn btn-sm btn-primary" id="btn-save-va-cal">保存尺寸校准</button>
           </div>
-          <p class="muted" style="margin-top:0;">
-            严格对齐原论文：观距锁定 <b>1.00 m</b>，用直尺贴屏幕测量下方 <b>E 视标高度 = 2.40 cm</b>。
-            当前浏览器 <code>devicePixelRatio = <span id="cal-dpr">1</span></code>。
-          </p>
-          <div class="va-cal-preview">
-            <svg id="cal-e-svg" viewBox="0 0 5 5" width="91" height="91" shape-rendering="crispEdges">
-              <path d="M0,0 H5 V1 H1 V2 H5 V3 H1 V4 H5 V5 H0 Z" fill="#000000" />
-            </svg>
+          <div class="cal-mode-switch">
+            <button type="button" class="cal-mode-btn active" id="btn-cal-mode-card">银行卡 / 身份证校准（免直尺）</button>
+            <button type="button" class="cal-mode-btn" id="btn-cal-mode-ruler">直尺校准（2.40 cm 视标 E）</button>
           </div>
-          <div class="form-row" style="margin-top:12px;">
-            <input type="range" id="cal-e-slider" min="30" max="260" step="0.5" value="91" style="flex:1;" />
-            <button class="btn btn-sm" id="cal-e-minus">-0.5px</button>
-            <button class="btn btn-sm" id="cal-e-plus">+0.5px</button>
-            <input type="number" id="cal-e-px-input" step="0.5" value="91" style="width:82px;" />
-            <span class="muted">CSS px</span>
+          <p class="muted" id="cal-size-desc" style="margin-top:0;">
+            拿出一张标准<b>银行卡 / 身份证</b>（ISO 7810 标准尺寸 <b>85.60 × 53.98 mm</b>）贴在屏幕上，拖动下方滑块让卡片边框与实体卡完全重合即可自动算出 2.40 cm 视标像素。
+            当前 <code>devicePixelRatio = <span id="cal-dpr">1</span></code>。
+          </p>
+
+          <!-- Mode A: Bank Card Calibration -->
+          <div id="cal-card-panel">
+            <div class="va-cal-preview">
+              <div id="cal-bank-card" style="width:324.6px; height:204.7px; border-radius:12px;">
+                <div class="bank-card-dim-w">← 85.60 mm (标准银行卡 / 身份证宽) →</div>
+                <div class="bank-card-chip"></div>
+                <div class="bank-card-hint">
+                  <span>ISO/IEC 7810 ID-1</span>
+                  <span>高 53.98 mm</span>
+                </div>
+              </div>
+            </div>
+            <div class="form-row" style="margin-top:12px;">
+              <input type="range" id="cal-card-slider" min="140" max="760" step="0.5" value="324.6" style="flex:1;" />
+              <button class="btn btn-sm" id="cal-card-minus">-1px</button>
+              <button class="btn btn-sm" id="cal-card-plus">+1px</button>
+              <input type="number" id="cal-card-px-input" step="0.5" value="324.6" style="width:86px;" />
+              <span class="muted">卡宽 px</span>
+            </div>
+          </div>
+
+          <!-- Mode B: 2.40 cm E Ruler Calibration -->
+          <div id="cal-ruler-panel" style="display:none;">
+            <div class="va-cal-preview">
+              <svg id="cal-e-svg" viewBox="0 0 5 5" width="91" height="91" shape-rendering="crispEdges">
+                <path d="M0,0 H5 V1 H1 V2 H5 V3 H1 V4 H5 V5 H0 Z" fill="#000000" />
+              </svg>
+            </div>
+            <div class="form-row" style="margin-top:12px;">
+              <input type="range" id="cal-e-slider" min="30" max="260" step="0.5" value="91" style="flex:1;" />
+              <button class="btn btn-sm" id="cal-e-minus">-0.5px</button>
+              <button class="btn btn-sm" id="cal-e-plus">+0.5px</button>
+              <input type="number" id="cal-e-px-input" step="0.5" value="91" style="width:82px;" />
+              <span class="muted">E高 px</span>
+            </div>
           </div>
           <div class="muted" id="cal-e-info"></div>
         </div>
@@ -481,6 +510,6 @@
 
   <div id="toast" class="toast"></div>
 
-  <script src="app.js?v=6"></script>
+  <script src="app.js?v=7"></script>
 </body>
 </html>
