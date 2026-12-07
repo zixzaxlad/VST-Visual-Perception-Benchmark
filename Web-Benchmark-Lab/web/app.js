@@ -539,7 +539,7 @@
           if (n > 0) {
             const vals = arr.map((x) => x.value).filter((v) => !isNaN(v)).sort((a, b) => a - b);
             if (vals.length) {
-              const mid = vals[Math.floor(vals.length / 2)];
+              const mid = medianOf(vals);
               medStr = ttype === "CV" ? ` · 中位 ${Math.round(mid)}` : ` · 中位 ${mid.toFixed(2)}`;
             }
           }
@@ -646,12 +646,13 @@
     const lines = ["Light,Metric,Device,N_runs,Median,Min,Max,ISMAR26_Ref_Median"];
     const mapType = { VA: "logMAR", DVA: "DVA_logMAR", CS: "logCS", CV: "TES" };
     for (const light of LIGHTS) {
+      const devList = Array.from(new Set([...DEVICES, ...Object.keys(summary?.counts?.[light] || {})]));
       for (const ttype of ["VA", "DVA", "CS", "CV"]) {
         const mKey = mapType[ttype];
-        for (const dev of DEVICES) {
+        for (const dev of devList) {
           const arr = (summary?.counts?.[light]?.[dev]?.[ttype] || []).map((x) => x.value).filter((v) => !isNaN(v)).sort((a, b) => a - b);
           if (!arr.length) continue;
-          const mid = arr[Math.floor(arr.length / 2)];
+          const mid = medianOf(arr);
           const ref = ISMAR_BASELINES[light]?.[mKey]?.[dev];
           lines.push([light, mKey, dev, arr.length, mid.toFixed(4), arr[0].toFixed(4), arr[arr.length - 1].toFixed(4), ref ?? ""].join(","));
         }
@@ -726,54 +727,796 @@
 
   $("btn-detect-display").addEventListener("click", () => detectCurrentDisplay(true));
 
-  $("btn-run-analyze").addEventListener("click", async () => {
-    const out = $("analyze-output");
-    out.style.display = "block";
-    if (isStaticMode) {
-      const summary = await apiGet("/api/recordings/summary");
-      const mapType = { VA: "logMAR ↓", DVA: "DVA 拖影 ↓", CS: "logCS ↑", CV: "TES ↓" };
-      const refKey = { VA: "logMAR", DVA: "DVA_logMAR", CS: "logCS", CV: "TES" };
-      let rowsHtml = "";
-      for (const light of LIGHTS) {
-        for (const ttype of ["VA", "DVA", "CS", "CV"]) {
-          for (const dev of DEVICES) {
-            const arr = (summary?.counts?.[light]?.[dev]?.[ttype] || []).map((x) => x.value).filter((v) => !isNaN(v)).sort((a, b) => a - b);
-            if (!arr.length) continue;
-            const med = arr[Math.floor(arr.length / 2)];
-            const fmt = (v) => (ttype === "CV" ? Math.round(v) : v.toFixed(3));
-            const ref = ISMAR_BASELINES[light]?.[refKey[ttype]]?.[dev];
-            rowsHtml += `<tr><td>${light}</td><td>${mapType[ttype]}</td><td><b>${dev}</b></td><td>${arr.length}</td><td><b>${fmt(med)}</b></td><td>[${fmt(arr[0])}, ${fmt(arr[arr.length - 1])}]</td><td>${ref != null ? ref : "—"}</td></tr>`;
-          }
+  // ---------- In-Browser Visual Report & Pure-SVG Charts ----------
+  const REPORT_STATE = {
+    light: "Normal",
+    layout: "desktop", // "desktop" | "mobile"
+    isDemo: false,
+    summary: null,
+    localNoteHtml: "",
+  };
+
+  const DEVICE_PALETTE = {
+    eyes: "#1E1D1B",
+    "Vision Pro": "#1D5B47",
+    "Quest 3": "#2C4A7A",
+    "Pico Space Pro": "#C93B22",
+  };
+  const EXTRA_PALETTE = ["#B06E18", "#6B4C7A", "#0F766E", "#9F1239", "#4D7C0F"];
+
+  function getDeviceColor(dev, idx = 0) {
+    if (DEVICE_PALETTE[dev]) return DEVICE_PALETTE[dev];
+    return EXTRA_PALETTE[idx % EXTRA_PALETTE.length];
+  }
+
+  function escXml(s) {
+    return String(s ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&apos;");
+  }
+
+  function medianOf(sortedArr) {
+    if (!sortedArr.length) return null;
+    const mid = Math.floor(sortedArr.length / 2);
+    return sortedArr.length % 2 === 1 ? sortedArr[mid] : (sortedArr[mid - 1] + sortedArr[mid]) / 2;
+  }
+
+  function splitDeviceLabel(dev) {
+    if (dev === "eyes") return ["eyes", "裸眼"];
+    if (dev.length <= 10) return [dev, ""];
+    const parts = dev.split(" ");
+    if (parts.length >= 2) {
+      const last = parts[parts.length - 1];
+      const first = parts.slice(0, -1).join(" ");
+      if (first.length <= 10) return [first, last];
+    }
+    return [dev.slice(0, 9), dev.slice(9, 18)];
+  }
+
+  function buildDemoSummary() {
+    const mk = (vals) => vals.map((v) => ({ value: v }));
+    return {
+      ok: true,
+      demo: true,
+      counts: {
+        Normal: {
+          eyes: { VA: mk([-0.15, -0.149, -0.14]), DVA: mk([-0.08, -0.07, -0.05]), CS: mk([1.85, 1.877, 1.91]), CV: mk([11, 13]) },
+          "Vision Pro": { VA: mk([0.28, 0.301, 0.32]), DVA: mk([0.39, 0.42, 0.45]), CS: mk([1.28, 1.333, 1.39]), CV: mk([22, 24]) },
+          "Quest 3": { VA: mk([0.32, 0.341, 0.37]), DVA: mk([0.46, 0.50, 0.54]), CS: mk([1.26, 1.334, 1.40]), CV: mk([28, 30]) },
+          "Quest Pro": { VA: mk([0.80, 0.840, 0.89]), DVA: [], CS: mk([0.05, 0.092, 0.14]), CV: mk([58, 62]) },
+        },
+        Low: {
+          eyes: { VA: mk([-0.16, -0.154, -0.14]), DVA: [], CS: mk([1.76, 1.800, 1.84]), CV: mk([6, 8]) },
+          "Vision Pro": { VA: mk([0.41, 0.444, 0.48]), DVA: [], CS: mk([1.54, 1.605, 1.66]), CV: mk([19, 21]) },
+          "Quest 3": { VA: mk([0.58, 0.614, 0.65]), DVA: [], CS: mk([0.10, 0.148, 0.21]), CV: mk([17, 19]) },
+        },
+      },
+      recent: [],
+      total_files: 0,
+    };
+  }
+
+  function collectLightStats(summary, light) {
+    const lightMap = summary?.counts?.[light] || {};
+    const orderedDevs = [];
+    const seen = new Set();
+    for (const d of DEVICES) {
+      if (lightMap[d]) {
+        orderedDevs.push(d);
+        seen.add(d);
+      }
+    }
+    for (const d of Object.keys(lightMap)) {
+      if (!seen.has(d)) orderedDevs.push(d);
+    }
+
+    const activeDevices = [];
+    const stats = { VA: {}, DVA: {}, CS: {}, CV: {} };
+    let totalRuns = 0;
+    let hasDva = false;
+
+    for (const dev of orderedDevs) {
+      const rec = lightMap[dev] || {};
+      let devHasAny = false;
+      for (const ttype of ["VA", "DVA", "CS", "CV"]) {
+        const vals = (rec[ttype] || [])
+          .map((x) => Number(x.value))
+          .filter((v) => Number.isFinite(v))
+          .sort((a, b) => a - b);
+        if (vals.length) {
+          devHasAny = true;
+          totalRuns += vals.length;
+          if (ttype === "DVA") hasDva = true;
+          stats[ttype][dev] = {
+            n: vals.length,
+            min: vals[0],
+            max: vals[vals.length - 1],
+            med: medianOf(vals),
+          };
         }
       }
-      if (!rowsHtml) {
-        out.innerHTML = `<span class="muted">暂无测试记录。完成任意测试后即可在此一键汇总对比 ISMAR 2026 基线，并导出 CSV。</span>`;
-      } else {
-        out.innerHTML = `
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-            <b>在线汇总报告（对照 IEEE ISMAR 2026 基线中位数）</b>
-            <button class="btn btn-sm btn-primary" id="btn-inline-dl-summary">下载汇总 CSV</button>
-          </div>
-          <table>
-            <thead><tr><th>光照</th><th>指标</th><th>设备</th><th>次数</th><th>中位数</th><th>范围 [Min, Max]</th><th>ISMAR 2026 参考</th></tr></thead>
-            <tbody>${rowsHtml}</tbody>
-          </table>
-          <p class="muted" style="margin:8px 0 0;">提示：如需生成 300 DPI 学术对比图与 9:16 瑞士杂志风手机海报，可从 GitHub 克隆仓库运行本地 <code>python analyze.py</code>。</p>`;
-        $("btn-inline-dl-summary").addEventListener("click", () => {
-          downloadTextFile(`vst_benchmark_summary_${nowTimestamp24h().slice(0, 10)}.csv`, buildSummaryCsvText(summary));
-        });
+      if (devHasAny) activeDevices.push(dev);
+    }
+    return { activeDevices, stats, totalRuns, hasDva };
+  }
+
+  function computeNiceAxis(values, metricKey) {
+    const valid = values.filter((v) => Number.isFinite(v));
+    if (!valid.length) return { min: 0, max: 1, ticks: [0, 0.25, 0.5, 0.75, 1] };
+    let lo = Math.min(...valid);
+    let hi = Math.max(...valid);
+    if (metricKey === "CS" || metricKey === "CV") lo = Math.min(0, lo);
+    if (Math.abs(hi - lo) < 1e-6) {
+      hi += metricKey === "CV" ? 20 : 0.4;
+      lo = metricKey === "CS" || metricKey === "CV" ? 0 : lo - 0.2;
+    }
+    const span = hi - lo;
+    const padTop = span * 0.22;
+    const padBot = metricKey === "CS" || metricKey === "CV" ? 0 : span * 0.14;
+    let rawMin = lo - padBot;
+    let rawMax = hi + padTop;
+    if (metricKey === "CS" || metricKey === "CV") rawMin = Math.max(0, rawMin);
+
+    const targetSteps = 4;
+    const rough = (rawMax - rawMin) / targetSteps;
+    const pow10 = Math.pow(10, Math.floor(Math.log10(rough)));
+    const frac = rough / pow10;
+    const niceFrac = frac <= 1 ? 1 : frac <= 2 ? 2 : frac <= 2.5 ? 2.5 : frac <= 5 ? 5 : 10;
+    const step = niceFrac * pow10;
+    const min = Math.floor(rawMin / step) * step;
+    const max = Math.ceil(rawMax / step) * step;
+    const ticks = [];
+    for (let v = min; v <= max + step * 0.001; v += step) {
+      ticks.push(Number(v.toFixed(6)));
+      if (ticks.length > 8) break;
+    }
+    return { min, max, ticks };
+  }
+
+  function fmtMetricVal(ttype, v) {
+    if (v == null || !Number.isFinite(v)) return "—";
+    if (ttype === "CV") return String(Math.round(v));
+    return v.toFixed(2);
+  }
+
+  function fmtMetricValLong(ttype, v) {
+    if (v == null || !Number.isFinite(v)) return "—";
+    if (ttype === "CV") return String(Math.round(v));
+    return v.toFixed(3);
+  }
+
+  function buildReportTakeaways(data, light) {
+    const { activeDevices, stats, hasDva } = data;
+    const headsets = activeDevices.filter((d) => d !== "eyes");
+    const cards = [];
+    const bullets = [];
+
+    // 1. Static VA
+    const vaHeadsets = headsets.filter((d) => stats.VA[d]);
+    if (vaHeadsets.length) {
+      vaHeadsets.sort((a, b) => stats.VA[a].med - stats.VA[b].med);
+      const best = vaHeadsets[0];
+      const bestVal = stats.VA[best].med;
+      const eyeVal = stats.VA.eyes?.med;
+      const gapStr = eyeVal != null ? `较裸眼高 ${(bestVal - eyeVal).toFixed(2)} logMAR` : `最佳透视清晰度`;
+      cards.push({
+        cls: "green",
+        kicker: "静态视敏度 VA · 越低越好",
+        main: `${best} 领先 (${bestVal.toFixed(2)})`,
+        sub: gapStr,
+      });
+      bullets.push(`静态清晰度 VA：${best} 表现最佳 (${bestVal.toFixed(2)} logMAR)${eyeVal != null ? `，与裸眼 (${eyeVal.toFixed(2)}) 差距 ${(bestVal - eyeVal).toFixed(2)}` : ""}。`);
+    }
+
+    // 2. DVA motion blur
+    const dvaHeadsets = headsets.filter((d) => stats.DVA[d]);
+    if (hasDva && dvaHeadsets.length) {
+      dvaHeadsets.sort((a, b) => stats.DVA[a].med - stats.DVA[b].med);
+      const best = dvaHeadsets[0];
+      const bestVal = stats.DVA[best].med;
+      const delta = stats.VA[best] ? bestVal - stats.VA[best].med : null;
+      cards.push({
+        cls: "accent",
+        kicker: "动态拖影 DVA · 越低越好",
+        main: `${best} 最稳 (${bestVal.toFixed(2)})`,
+        sub: delta != null ? `运动损耗 Δ = ${delta >= 0 ? "+" : ""}${delta.toFixed(2)} logMAR` : `动态追视阈值最优`,
+      });
+      bullets.push(`动态拖影 DVA：${best} 动态阈值最低 (${bestVal.toFixed(2)})${delta != null ? `，相对静态损耗 Δ=${delta >= 0 ? "+" : ""}${delta.toFixed(2)}` : ""}。`);
+    }
+
+    // 3. Contrast Sensitivity
+    const csHeadsets = headsets.filter((d) => stats.CS[d]);
+    if (csHeadsets.length) {
+      csHeadsets.sort((a, b) => stats.CS[b].med - stats.CS[a].med);
+      const best = csHeadsets[0];
+      const bestVal = stats.CS[best].med;
+      const eyeVal = stats.CS.eyes?.med;
+      const retStr = eyeVal && eyeVal > 0 ? `保留裸眼 ${Math.round((bestVal / eyeVal) * 100)}% 对比度` : `最高物理对比敏感度`;
+      cards.push({
+        cls: "",
+        kicker: "对比敏感度 CS · 越高越好",
+        main: `${best} 最高 (${bestVal.toFixed(2)} logCS)`,
+        sub: retStr,
+      });
+      bullets.push(`对比敏感度 CS：${best} 居首 (${bestVal.toFixed(2)} logCS)${eyeVal && eyeVal > 0 ? `，保留裸眼约 ${Math.round((bestVal / eyeVal) * 100)}%` : ""}。`);
+    }
+
+    // 4. Color Vision
+    const cvHeadsets = headsets.filter((d) => stats.CV[d]);
+    if (cvHeadsets.length) {
+      cvHeadsets.sort((a, b) => stats.CV[a].med - stats.CV[b].med);
+      const best = cvHeadsets[0];
+      const bestVal = stats.CV[best].med;
+      const worst = cvHeadsets[cvHeadsets.length - 1];
+      const sub = cvHeadsets.length > 1 ? `较末位 ${worst} (${Math.round(stats.CV[worst].med)}) 低 ${Math.round(stats.CV[worst].med - bestVal)} 分` : `FM-100 色觉排序误差`;
+      cards.push({
+        cls: "",
+        kicker: "色觉排序 CV · 越低越好",
+        main: `${best} 最准 (TES ${Math.round(bestVal)})`,
+        sub,
+      });
+      bullets.push(`色觉辨别 CV：${best} 误差最低 (TES ${Math.round(bestVal)})${cvHeadsets.length > 1 ? `，领先末位 ${worst} ${Math.round(stats.CV[worst].med - bestVal)} 分` : ""}。`);
+    }
+
+    if (!cards.length && activeDevices.length) {
+      cards.push({
+        cls: "",
+        kicker: `${light} 光照记录汇总`,
+        main: `已采集 ${activeDevices.join(" / ")}`,
+        sub: "补充更多头显数据后将自动生成横向胜出结论",
+      });
+      bullets.push(`已完成 ${activeDevices.join("、")} 在 ${light} 光照下的采集，可继续补充其他头显进行横向对比。`);
+    }
+    return { cards, bullets: bullets.slice(0, 3) };
+  }
+
+  function getCalibrationMetaText(light, isDemo) {
+    if (isDemo) return "示例预览（IEEE ISMAR 2026 基线示意）";
+    const amb = appConfig?.ambient?.[light];
+    const luxStr = amb?.measured_lux != null ? `${Number(amb.measured_lux).toFixed(1)} lux` : `${light} 未测照度`;
+    const filled = (appConfig?.grayscale_calibration || []).filter((r) => r.luminance_cdm2 != null).length;
+    const csCurveName = curvePresetLabel(appConfig?.default_cs_curve || "srgb");
+    const calStr = filled >= 2 ? `校色仪 ${filled} 档实测` : csCurveName;
+    return `${luxStr} · ${calStr}`;
+  }
+
+  function buildDesktopReportSvg(data, light, isDemo) {
+    const W = 1200;
+    const H = 650;
+    const { activeDevices, stats, hasDva } = data;
+    const metrics = [
+      { key: "VA", refKey: "logMAR", title: "静态视敏度 VA", unit: "logMAR", dir: "越低越好 ↓" },
+      ...(hasDva ? [{ key: "DVA", refKey: "DVA_logMAR", title: "动态视敏度 DVA", unit: "logMAR", dir: "越低越好 ↓" }] : []),
+      { key: "CS", refKey: "logCS", title: "对比敏感度 CS", unit: "logCS", dir: "越高越好 ↑" },
+      { key: "CV", refKey: "TES", title: "色觉排序 CV", unit: "TES", dir: "越低越好 ↓" },
+    ];
+
+    const fontSans = "'Segoe UI', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif";
+    const fontMono = "ui-monospace, Consolas, Menlo, monospace";
+    const lightZh = light === "Normal" ? "Normal 正常光" : "Low 低光";
+    const metaText = getCalibrationMetaText(light, isDemo);
+    const dateStr = nowTimestamp24h().slice(0, 10).replace(/_/g, "-");
+
+    const marginX = 40;
+    const gap = metrics.length === 4 ? 16 : 22;
+    const panelW = (W - marginX * 2 - gap * (metrics.length - 1)) / metrics.length;
+    const panelY = 108;
+    const panelH = 468;
+
+    const parts = [];
+    parts.push(`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">`);
+    // Paper background + top Swiss accent rule
+    parts.push(`<rect x="0" y="0" width="${W}" height="${H}" fill="#F4F1EA" />`);
+    parts.push(`<rect x="0" y="0" width="${W}" height="5" fill="#C93B22" />`);
+
+    // Header
+    parts.push(`<text x="${marginX}" y="34" font-family="${fontMono}" font-size="11" font-weight="700" letter-spacing="1.4" fill="#757066">VST VISUAL PERCEPTION BENCHMARK · IN-BROWSER REPORT</text>`);
+    parts.push(`<text x="${marginX}" y="68" font-family="${fontSans}" font-size="24" font-weight="800" fill="#1E1D1B">跨设备视觉感知对比报告 · ${escXml(lightZh)}</text>`);
+    parts.push(`<text x="${marginX}" y="90" font-family="${fontSans}" font-size="12.5" fill="#6E695F">受试设备：${escXml(activeDevices.join("  /  "))} · 双眼 Both · 共 ${data.totalRuns} 次有效采集</text>`);
+
+    // Top-right badge
+    parts.push(`<text x="${W - marginX}" y="48" text-anchor="end" font-family="${fontSans}" font-size="12.5" font-weight="700" fill="${isDemo ? "#B45309" : "#1D5B47"}">${escXml(metaText)}</text>`);
+    parts.push(`<text x="${W - marginX}" y="70" text-anchor="end" font-family="${fontMono}" font-size="11.5" fill="#757066">${escXml(dateStr)}</text>`);
+
+    // Panels
+    metrics.forEach((m, mi) => {
+      const px = marginX + mi * (panelW + gap);
+      const py = panelY;
+
+      parts.push(`<rect x="${px}" y="${py}" width="${panelW}" height="${panelH}" rx="6" fill="#FAF8F3" stroke="#DDD6C7" stroke-width="1.2" />`);
+      parts.push(`<text x="${px + 16}" y="${py + 28}" font-family="${fontSans}" font-size="15" font-weight="800" fill="#1E1D1B">${escXml(m.title)}</text>`);
+      parts.push(`<text x="${px + panelW - 14}" y="${py + 27}" text-anchor="end" font-family="${fontSans}" font-size="11" font-weight="700" fill="#757066">${escXml(m.unit)} · ${escXml(m.dir)}</text>`);
+      parts.push(`<line x1="${px + 14}" y1="${py + 40}" x2="${px + panelW - 14}" y2="${py + 40}" stroke="#E6E0D3" stroke-width="1" />`);
+
+      // Collect all values for Y-axis scaling
+      const allVals = [];
+      for (const dev of activeDevices) {
+        const s = stats[m.key][dev];
+        if (s) allVals.push(s.min, s.med, s.max);
+        const ref = ISMAR_BASELINES[light]?.[m.refKey]?.[dev];
+        if (ref != null) allVals.push(ref);
       }
-      showToast("在线汇总表已生成");
+
+      const plotL = px + 46;
+      const plotR = px + panelW - 16;
+      const plotT = py + 62;
+      const plotB = py + panelH - 64;
+      const plotW = plotR - plotL;
+      const plotH = plotB - plotT;
+
+      if (!allVals.length) {
+        parts.push(`<text x="${px + panelW / 2}" y="${py + panelH / 2}" text-anchor="middle" font-family="${fontSans}" font-size="13" fill="#8C867B">暂无 ${escXml(m.key)} 测试数据</text>`);
+        return;
+      }
+
+      const axis = computeNiceAxis(allVals, m.key);
+      const yMap = (v) => plotB - ((v - axis.min) / (axis.max - axis.min)) * plotH;
+
+      // Grid lines & Y ticks
+      for (const tk of axis.ticks) {
+        const y = yMap(tk);
+        if (y < plotT - 2 || y > plotB + 2) continue;
+        const isZero = Math.abs(tk) < 1e-9;
+        parts.push(`<line x1="${plotL}" y1="${y.toFixed(1)}" x2="${plotR}" y2="${y.toFixed(1)}" stroke="${isZero ? "#C6BFAF" : "#E6E0D3"}" stroke-width="${isZero ? 1.2 : 1}" ${isZero ? "" : 'stroke-dasharray="3,3"'} />`);
+        const lbl = m.key === "CV" ? String(Math.round(tk)) : tk.toFixed(Math.abs(tk) >= 10 ? 0 : 2);
+        parts.push(`<text x="${plotL - 7}" y="${(y + 4).toFixed(1)}" text-anchor="end" font-family="${fontMono}" font-size="10.5" fill="#757066">${lbl}</text>`);
+      }
+
+      // Baseline axis
+      parts.push(`<line x1="${plotL}" y1="${plotB}" x2="${plotR}" y2="${plotB}" stroke="#BEB6A6" stroke-width="1.2" />`);
+
+      // Devices
+      const count = activeDevices.length;
+      const slotW = plotW / Math.max(count, 1);
+
+      activeDevices.forEach((dev, di) => {
+        const cx = plotL + slotW * (di + 0.5);
+        const col = getDeviceColor(dev, di);
+        const s = stats[m.key][dev];
+        const ref = ISMAR_BASELINES[light]?.[m.refKey]?.[dev];
+
+        // ISMAR 2026 baseline hollow diamond
+        if (ref != null) {
+          const ry = yMap(ref);
+          const rx = s ? cx + Math.min(13, slotW * 0.16) : cx;
+          const r = 5.2;
+          parts.push(`<polygon points="${rx.toFixed(1)},${(ry - r).toFixed(1)} ${(rx + r).toFixed(1)},${ry.toFixed(1)} ${rx.toFixed(1)},${(ry + r).toFixed(1)} ${(rx - r).toFixed(1)},${ry.toFixed(1)}" fill="#FAF8F3" stroke="#757066" stroke-width="1.7" />`);
+        }
+
+        // User measured range + median
+        if (s) {
+          const yMed = yMap(s.med);
+          const yMin = yMap(s.min);
+          const yMax = yMap(s.max);
+          const topY = Math.min(yMin, yMax, yMed);
+          if (s.max > s.min) {
+            parts.push(`<line x1="${cx.toFixed(1)}" y1="${yMin.toFixed(1)}" x2="${cx.toFixed(1)}" y2="${yMax.toFixed(1)}" stroke="${col}" stroke-width="2.6" stroke-opacity="0.45" />`);
+            parts.push(`<line x1="${(cx - 6).toFixed(1)}" y1="${yMin.toFixed(1)}" x2="${(cx + 6).toFixed(1)}" y2="${yMin.toFixed(1)}" stroke="${col}" stroke-width="1.8" stroke-opacity="0.65" />`);
+            parts.push(`<line x1="${(cx - 6).toFixed(1)}" y1="${yMax.toFixed(1)}" x2="${(cx + 6).toFixed(1)}" y2="${yMax.toFixed(1)}" stroke="${col}" stroke-width="1.8" stroke-opacity="0.65" />`);
+          }
+          parts.push(`<circle cx="${cx.toFixed(1)}" cy="${yMed.toFixed(1)}" r="7.2" fill="${col}" stroke="#FAF8F3" stroke-width="2" />`);
+          let valY = Math.max(plotT + 10, topY - 11);
+          if (ref != null) {
+            const ry = yMap(ref);
+            if (Math.abs(valY - ry) < 13 && Math.abs(cx - (cx + Math.min(13, slotW * 0.16))) < 20) {
+              const bottomY = Math.max(yMin, yMax, yMed);
+              if (bottomY + 20 < plotB) {
+                valY = bottomY + 19;
+              } else {
+                valY = Math.max(plotT + 10, Math.min(topY, ry) - 12);
+              }
+            }
+          }
+          parts.push(`<text x="${cx.toFixed(1)}" y="${valY.toFixed(1)}" text-anchor="middle" font-family="${fontMono}" font-size="11.5" font-weight="700" fill="${col}">${escXml(fmtMetricVal(m.key, s.med))}</text>`);
+        } else {
+          parts.push(`<text x="${cx.toFixed(1)}" y="${(plotB - 10).toFixed(1)}" text-anchor="middle" font-family="${fontMono}" font-size="10" fill="#B0A99C">—</text>`);
+        }
+
+        // X-axis multi-line label + n count
+        const [l1, l2] = splitDeviceLabel(dev);
+        const fontSizeLbl = count >= 5 || metrics.length === 4 ? 10.5 : 11.5;
+        parts.push(`<text x="${cx.toFixed(1)}" y="${plotB + 17}" text-anchor="middle" font-family="${fontSans}" font-size="${fontSizeLbl}" font-weight="700" fill="#1E1D1B">${escXml(l1)}</text>`);
+        if (l2) {
+          parts.push(`<text x="${cx.toFixed(1)}" y="${plotB + 31}" text-anchor="middle" font-family="${fontSans}" font-size="${fontSizeLbl}" font-weight="700" fill="#1E1D1B">${escXml(l2)}</text>`);
+        }
+        const subLineY = l2 ? plotB + 46 : plotB + 33;
+        let subText = s ? `n=${s.n}` : "未测";
+        if (m.key === "DVA" && s && stats.VA[dev]) {
+          const dlt = s.med - stats.VA[dev].med;
+          subText = `Δ${dlt >= 0 ? "+" : ""}${dlt.toFixed(2)}`;
+        }
+        parts.push(`<text x="${cx.toFixed(1)}" y="${subLineY}" text-anchor="middle" font-family="${fontMono}" font-size="10" fill="#757066">${escXml(subText)}</text>`);
+      });
+    });
+
+    // Footer legend
+    parts.push(`<line x1="${marginX}" y1="596" x2="${W - marginX}" y2="596" stroke="#D9D2C4" stroke-width="1" />`);
+    let lx = marginX;
+    const ly = 622;
+    parts.push(`<circle cx="${lx + 6}" cy="${ly - 4}" r="5.5" fill="#1E1D1B" />`);
+    parts.push(`<text x="${lx + 18}" y="${ly}" font-family="${fontSans}" font-size="12" fill="#4E4A42">本次实测中位数</text>`);
+    lx += 132;
+    parts.push(`<line x1="${lx}" y1="${ly - 4}" x2="${lx + 18}" y2="${ly - 4}" stroke="#1E1D1B" stroke-width="2.4" stroke-opacity="0.5" />`);
+    parts.push(`<text x="${lx + 26}" y="${ly}" font-family="${fontSans}" font-size="12" fill="#4E4A42">[Min, Max] 实测范围</text>`);
+    lx += 168;
+    parts.push(`<polygon points="${lx + 6},${ly - 9.5} ${lx + 11.5},${ly - 4} ${lx + 6},${ly + 1.5} ${lx + 0.5},${ly - 4}" fill="#FAF8F3" stroke="#757066" stroke-width="1.7" />`);
+    parts.push(`<text x="${lx + 19}" y="${ly}" font-family="${fontSans}" font-size="12" fill="#4E4A42">IEEE ISMAR 2026 论文基线中位数 (N=12)</text>`);
+
+    parts.push(`<text x="${W - marginX}" y="${ly}" text-anchor="end" font-family="${fontMono}" font-size="11" fill="#8A8478">VST Visual Perception Lab · Web Report</text>`);
+    parts.push(`</svg>`);
+    return parts.join("\n");
+  }
+
+  function buildMobileReportSvg(data, light, isDemo) {
+    const W = 576;
+    const H = 1024;
+    const { activeDevices, stats, hasDva } = data;
+    const metrics = [
+      { key: "VA", refKey: "logMAR", title: "静态视敏度 VA", unit: "logMAR", dir: "越低越好 ↓", lowerBetter: true },
+      ...(hasDva ? [{ key: "DVA", refKey: "DVA_logMAR", title: "动态拖影 DVA", unit: "logMAR", dir: "越低越好 ↓", lowerBetter: true }] : []),
+      { key: "CS", refKey: "logCS", title: "对比敏感度 CS", unit: "logCS", dir: "越高越好 ↑", lowerBetter: false },
+      { key: "CV", refKey: "TES", title: "色觉排序 CV", unit: "TES", dir: "越低越好 ↓", lowerBetter: true },
+    ];
+
+    const fontSans = "'Segoe UI', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif";
+    const fontMono = "ui-monospace, Consolas, Menlo, monospace";
+    const lightZh = light === "Normal" ? "Normal 正常光" : "Low 低光";
+    const metaText = getCalibrationMetaText(light, isDemo);
+    const { bullets } = buildReportTakeaways(data, light);
+    const padX = 28;
+
+    const parts = [];
+    parts.push(`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">`);
+    parts.push(`<rect x="0" y="0" width="${W}" height="${H}" fill="#F4F1EA" />`);
+    parts.push(`<rect x="0" y="0" width="${W}" height="6" fill="#C93B22" />`);
+
+    // Header
+    parts.push(`<text x="${padX}" y="34" font-family="${fontMono}" font-size="10.5" font-weight="700" letter-spacing="1.2" fill="#757066">VST VISUAL BENCHMARK · 9:16 EDITORIAL REPORT</text>`);
+    parts.push(`<text x="${padX}" y="66" font-family="${fontSans}" font-size="24" font-weight="800" fill="#1E1D1B">透视视觉评测 · ${escXml(lightZh)}</text>`);
+    parts.push(`<text x="${padX}" y="90" font-family="${fontSans}" font-size="12" font-weight="600" fill="${isDemo ? "#B45309" : "#1D5B47"}">${escXml(metaText)}</text>`);
+    parts.push(`<text x="${padX}" y="110" font-family="${fontSans}" font-size="11.5" fill="#6E695F">设备：${escXml(activeDevices.join(" · "))}（双眼 Both）</text>`);
+    parts.push(`<line x1="${padX}" y1="124" x2="${W - padX}" y2="124" stroke="#D5CEC0" stroke-width="1.2" />`);
+
+    // Metric horizontal sections
+    const secTop = 136;
+    const secBottom = 816;
+    const secGap = 12;
+    const secH = (secBottom - secTop - secGap * (metrics.length - 1)) / metrics.length;
+
+    metrics.forEach((m, mi) => {
+      const sy = secTop + mi * (secH + secGap);
+      parts.push(`<rect x="${padX}" y="${sy.toFixed(1)}" width="${W - padX * 2}" height="${secH.toFixed(1)}" rx="6" fill="#FAF8F3" stroke="#DDD6C7" stroke-width="1.1" />`);
+      parts.push(`<text x="${padX + 14}" y="${(sy + 23).toFixed(1)}" font-family="${fontSans}" font-size="14" font-weight="800" fill="#1E1D1B">${escXml(m.title)}</text>`);
+      parts.push(`<text x="${W - padX - 14}" y="${(sy + 22).toFixed(1)}" text-anchor="end" font-family="${fontSans}" font-size="11" font-weight="700" fill="#757066">${escXml(m.unit)} · ${escXml(m.dir)}</text>`);
+
+      const allVals = [];
+      for (const dev of activeDevices) {
+        const s = stats[m.key][dev];
+        if (s) allVals.push(s.min, s.med, s.max);
+        const ref = ISMAR_BASELINES[light]?.[m.refKey]?.[dev];
+        if (ref != null) allVals.push(ref);
+      }
+
+      if (!allVals.length) {
+        parts.push(`<text x="${W / 2}" y="${(sy + secH / 2 + 8).toFixed(1)}" text-anchor="middle" font-family="${fontSans}" font-size="12" fill="#8C867B">暂无数据</text>`);
+        return;
+      }
+
+      // Identify winning headset
+      const hs = activeDevices.filter((d) => d !== "eyes" && stats[m.key][d]);
+      let winner = null;
+      if (hs.length >= 2) {
+        hs.sort((a, b) => (m.lowerBetter ? stats[m.key][a].med - stats[m.key][b].med : stats[m.key][b].med - stats[m.key][a].med));
+        winner = hs[0];
+      }
+
+      const axis = computeNiceAxis(allVals, m.key);
+      const trackL = padX + 146;
+      const trackR = W - padX - 114;
+      const trackW = trackR - trackL;
+      const xMap = (v) => trackL + ((v - axis.min) / (axis.max - axis.min)) * trackW;
+
+      const rowsTop = sy + 38;
+      const rowsBot = sy + secH - 12;
+      const rowStep = (rowsBot - rowsTop) / Math.max(activeDevices.length, 1);
+
+      activeDevices.forEach((dev, di) => {
+        const ry = rowsTop + rowStep * (di + 0.5);
+        const col = getDeviceColor(dev, di);
+        const s = stats[m.key][dev];
+        const ref = ISMAR_BASELINES[light]?.[m.refKey]?.[dev];
+
+        const shortDev = dev === "eyes" ? "eyes 裸眼" : dev.length > 16 ? dev.slice(0, 15) + "…" : dev;
+        const winTag = dev === winner ? " ★" : "";
+        parts.push(`<text x="${padX + 14}" y="${(ry + 4).toFixed(1)}" font-family="${fontSans}" font-size="11.8" font-weight="${dev === winner ? "800" : "600"}" fill="${dev === winner ? col : "#2B2925"}">${escXml(shortDev + winTag)}</text>`);
+
+        // Track rail
+        parts.push(`<line x1="${trackL}" y1="${ry.toFixed(1)}" x2="${trackR}" y2="${ry.toFixed(1)}" stroke="#E6E0D3" stroke-width="3" stroke-linecap="round" />`);
+
+        if (ref != null) {
+          const rx = xMap(ref);
+          const r = 4.6;
+          parts.push(`<polygon points="${rx.toFixed(1)},${(ry - r).toFixed(1)} ${(rx + r).toFixed(1)},${ry.toFixed(1)} ${rx.toFixed(1)},${(ry + r).toFixed(1)} ${(rx - r).toFixed(1)},${ry.toFixed(1)}" fill="#FAF8F3" stroke="#757066" stroke-width="1.6" />`);
+        }
+
+        if (s) {
+          const xMed = xMap(s.med);
+          const xMin = xMap(s.min);
+          const xMax = xMap(s.max);
+          if (s.max > s.min) {
+            parts.push(`<line x1="${xMin.toFixed(1)}" y1="${ry.toFixed(1)}" x2="${xMax.toFixed(1)}" y2="${ry.toFixed(1)}" stroke="${col}" stroke-width="5.5" stroke-opacity="0.32" stroke-linecap="round" />`);
+          }
+          parts.push(`<circle cx="${xMed.toFixed(1)}" cy="${ry.toFixed(1)}" r="5.8" fill="${col}" stroke="#FAF8F3" stroke-width="1.8" />`);
+          let extra = "";
+          if (m.key === "DVA" && stats.VA[dev]) {
+            const dlt = s.med - stats.VA[dev].med;
+            extra = ` (Δ${dlt >= 0 ? "+" : ""}${dlt.toFixed(2)})`;
+          }
+          parts.push(`<text x="${W - padX - 14}" y="${(ry + 4).toFixed(1)}" text-anchor="end" font-family="${fontMono}" font-size="11.5" font-weight="700" fill="${col}">${escXml(fmtMetricVal(m.key, s.med) + extra)}</text>`);
+        } else {
+          parts.push(`<text x="${W - padX - 14}" y="${(ry + 4).toFixed(1)}" text-anchor="end" font-family="${fontMono}" font-size="11" fill="#A8A195">未测</text>`);
+        }
+      });
+    });
+
+    // Key Findings Box
+    const boxY = 830;
+    const boxH = 142;
+    parts.push(`<rect x="${padX}" y="${boxY}" width="${W - padX * 2}" height="${boxH}" rx="6" fill="#FAF8F3" stroke="#DDD6C7" stroke-width="1.2" />`);
+    parts.push(`<rect x="${padX}" y="${boxY}" width="4.5" height="${boxH}" rx="2" fill="#C93B22" />`);
+    parts.push(`<text x="${padX + 16}" y="${boxY + 24}" font-family="${fontMono}" font-size="10.5" font-weight="700" letter-spacing="1" fill="#C93B22">KEY FINDINGS · 核心数据结论</text>`);
+    bullets.forEach((b, bi) => {
+      const txt = b.length > 40 ? b.slice(0, 39) + "…" : b;
+      parts.push(`<text x="${padX + 16}" y="${boxY + 50 + bi * 28}" font-family="${fontSans}" font-size="12.5" font-weight="600" fill="#1E1D1B">• ${escXml(txt)}</text>`);
+    });
+
+    // Footer legend
+    const fy = 1002;
+    parts.push(`<circle cx="${padX + 5}" cy="${fy - 4}" r="4.5" fill="#1E1D1B" />`);
+    parts.push(`<text x="${padX + 14}" y="${fy}" font-family="${fontSans}" font-size="11" fill="#5D584F">实测中位</text>`);
+    parts.push(`<line x1="${padX + 74}" y1="${fy - 4}" x2="${padX + 90}" y2="${fy - 4}" stroke="#1E1D1B" stroke-width="4" stroke-opacity="0.35" stroke-linecap="round" />`);
+    parts.push(`<text x="${padX + 96}" y="${fy}" font-family="${fontSans}" font-size="11" fill="#5D584F">范围</text>`);
+    parts.push(`<polygon points="${padX + 136},${fy - 8.5} ${padX + 140.5},${fy - 4} ${padX + 136},${fy + 0.5} ${padX + 131.5},${fy - 4}" fill="#FAF8F3" stroke="#757066" stroke-width="1.5" />`);
+    parts.push(`<text x="${padX + 147}" y="${fy}" font-family="${fontSans}" font-size="11" fill="#5D584F">ISMAR'26 基线  ★ 最佳头显</text>`);
+    parts.push(`<text x="${W - padX}" y="${fy}" text-anchor="end" font-family="${fontMono}" font-size="10.5" fill="#8A8478">VST Perception Lab</text>`);
+
+    parts.push(`</svg>`);
+    return parts.join("\n");
+  }
+
+  function exportSvgAsPng(svgString, filename, scale = 2) {
+    return new Promise((resolve, reject) => {
+      const wMatch = svgString.match(/\bwidth="(\d+(?:\.\d+)?)"/);
+      const hMatch = svgString.match(/\bheight="(\d+(?:\.\d+)?)"/);
+      const w = wMatch ? Number(wMatch[1]) : 1200;
+      const h = hMatch ? Number(hMatch[1]) : 650;
+
+      const svgBlob = new Blob([svgString], { type: "image/svg+xml;charset=utf-8" });
+      const url = URL.createObjectURL(svgBlob);
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const canvas = document.createElement("canvas");
+          canvas.width = Math.round(w * scale);
+          canvas.height = Math.round(h * scale);
+          const ctx = canvas.getContext("2d");
+          ctx.fillStyle = "#F4F1EA";
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.scale(scale, scale);
+          ctx.drawImage(img, 0, 0, w, h);
+          URL.revokeObjectURL(url);
+          canvas.toBlob((pngBlob) => {
+            if (!pngBlob) {
+              reject(new Error("PNG encoding failed"));
+              return;
+            }
+            const dlUrl = URL.createObjectURL(pngBlob);
+            const a = document.createElement("a");
+            a.href = dlUrl;
+            a.download = filename;
+            document.body.appendChild(a);
+            a.click();
+            setTimeout(() => {
+              URL.revokeObjectURL(dlUrl);
+              a.remove();
+            }, 300);
+            resolve();
+          }, "image/png");
+        } catch (err) {
+          URL.revokeObjectURL(url);
+          reject(err);
+        }
+      };
+      img.onerror = (e) => {
+        URL.revokeObjectURL(url);
+        reject(e);
+      };
+      img.src = url;
+    });
+  }
+
+  function renderVisualReportPanel() {
+    const out = $("analyze-output");
+    if (!out) return;
+    out.style.display = "block";
+
+    const summary = REPORT_STATE.summary;
+    const normalData = collectLightStats(summary, "Normal");
+    const lowData = collectLightStats(summary, "Low");
+
+    if (!normalData.totalRuns && !lowData.totalRuns) {
+      out.innerHTML = `
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+          <div>
+            <b>暂无实测记录</b>
+            <div class="muted" style="margin-top:2px;">完成任意一项 VA / DVA / CS / CV 测试后，即可在此直接生成可视化对比图表与高清 PNG 报告。</div>
+          </div>
+          <button class="btn btn-sm btn-primary" id="btn-load-demo-report">加载示例数据预览报告样式</button>
+        </div>`;
+      $("btn-load-demo-report").addEventListener("click", () => {
+        REPORT_STATE.summary = buildDemoSummary();
+        REPORT_STATE.isDemo = true;
+        REPORT_STATE.light = "Normal";
+        renderVisualReportPanel();
+        showToast("已加载示例数据预览（不会写入你的实测记录）");
+      });
       return;
     }
 
-    out.innerHTML = `<span class="muted">正在运行 analyze.py 生成报告与对比图...</span>`;
-    const res = await apiPost("/api/analyze", {});
-    if (res.ok) {
-      out.innerHTML = `<b>分析完成！</b> 输出目录：<code>${res.results_dir}</code><pre style="white-space:pre-wrap; font-size:12px; margin:8px 0 0;">${res.stdout || ""}</pre>`;
-      showToast("对比报告与图表已生成");
-    } else {
-      out.innerHTML = `<b style="color:var(--danger);">分析失败</b><pre style="white-space:pre-wrap; font-size:12px;">${res.stderr || res.error || ""}</pre>`;
+    // Ensure selected light has data if the other does
+    if (REPORT_STATE.light === "Normal" && !normalData.totalRuns && lowData.totalRuns) {
+      REPORT_STATE.light = "Low";
+    } else if (REPORT_STATE.light === "Low" && !lowData.totalRuns && normalData.totalRuns) {
+      REPORT_STATE.light = "Normal";
+    }
+
+    const activeLight = REPORT_STATE.light;
+    const activeData = activeLight === "Normal" ? normalData : lowData;
+    const { cards } = buildReportTakeaways(activeData, activeLight);
+    const svgStr = REPORT_STATE.layout === "mobile"
+      ? buildMobileReportSvg(activeData, activeLight, REPORT_STATE.isDemo)
+      : buildDesktopReportSvg(activeData, activeLight, REPORT_STATE.isDemo);
+
+    // Build summary table rows for active light
+    const mapType = { VA: "VA 静态视敏度 ↓", DVA: "DVA 动态拖影 ↓", CS: "CS 对比敏感度 ↑", CV: "CV 色觉排序 ↓" };
+    const refKey = { VA: "logMAR", DVA: "DVA_logMAR", CS: "logCS", CV: "TES" };
+    let rowsHtml = "";
+    for (const ttype of ["VA", "DVA", "CS", "CV"]) {
+      for (const dev of activeData.activeDevices) {
+        const s = activeData.stats[ttype][dev];
+        if (!s) continue;
+        const ref = ISMAR_BASELINES[activeLight]?.[refKey[ttype]]?.[dev];
+        const deltaStr = ref != null
+          ? `${s.med - ref >= 0 ? "+" : ""}${ttype === "CV" ? Math.round(s.med - ref) : (s.med - ref).toFixed(3)}`
+          : "—";
+        rowsHtml += `<tr>
+          <td>${mapType[ttype]}</td>
+          <td><b>${escXml(dev)}</b></td>
+          <td>${s.n}</td>
+          <td><b>${fmtMetricValLong(ttype, s.med)}</b></td>
+          <td>[${fmtMetricValLong(ttype, s.min)}, ${fmtMetricValLong(ttype, s.max)}]</td>
+          <td>${ref != null ? ref : "—"}</td>
+          <td class="muted">${deltaStr}</td>
+        </tr>`;
+      }
+    }
+
+    const demoBannerHtml = REPORT_STATE.isDemo
+      ? `<div class="report-demo-banner">
+          <span>当前展示的是 IEEE ISMAR 2026 示例预览数据（未写入本地记录）。完成任意测试后点击「生成可视化报告」即可切换为你的实测图表。</span>
+          <button class="btn btn-sm" id="btn-close-demo-report">关闭预览</button>
+        </div>`
+      : "";
+
+    const takeawaysHtml = cards.length
+      ? `<div class="report-takeaways">${cards
+          .map(
+            (c) => `<div class="takeaway-card ${c.cls}">
+              <div class="takeaway-kicker">${escXml(c.kicker)}</div>
+              <div class="takeaway-main">${escXml(c.main)}</div>
+              <div class="takeaway-sub">${escXml(c.sub)}</div>
+            </div>`
+          )
+          .join("")}</div>`
+      : "";
+
+    out.innerHTML = `
+      ${demoBannerHtml}
+      <div class="report-toolbar">
+        <div class="report-switch-group">
+          <div class="seg-control" role="tablist" aria-label="光照切换">
+            <button type="button" class="seg-btn ${activeLight === "Normal" ? "active" : ""}" data-rep-light="Normal" ${!normalData.totalRuns ? "disabled" : ""}>Normal 正常光 (${normalData.totalRuns})</button>
+            <button type="button" class="seg-btn ${activeLight === "Low" ? "active" : ""}" data-rep-light="Low" ${!lowData.totalRuns ? "disabled" : ""}>Low 低光 (${lowData.totalRuns})</button>
+          </div>
+          <div class="seg-control" role="tablist" aria-label="图表版式切换">
+            <button type="button" class="seg-btn ${REPORT_STATE.layout === "desktop" ? "active" : ""}" data-rep-layout="desktop">桌面横版对比图</button>
+            <button type="button" class="seg-btn ${REPORT_STATE.layout === "mobile" ? "active" : ""}" data-rep-layout="mobile">手机竖版长图 (9:16)</button>
+          </div>
+        </div>
+        <div class="action-group">
+          <button type="button" class="btn btn-sm btn-primary" id="btn-rep-dl-png">下载高清 PNG</button>
+          <button type="button" class="btn btn-sm" id="btn-rep-dl-svg">下载 SVG</button>
+          <button type="button" class="btn btn-sm" id="btn-rep-dl-csv">下载 CSV</button>
+        </div>
+      </div>
+      ${takeawaysHtml}
+      <div class="report-svg-stage ${REPORT_STATE.layout === "mobile" ? "mobile-mode" : ""}" id="report-svg-stage">${svgStr}</div>
+      <details class="report-details">
+        <summary>展开明细数据表（${escXml(activeLight)} 光照 · 对照 IEEE ISMAR 2026 基线）</summary>
+        <div style="overflow-x:auto;">
+          <table>
+            <thead><tr><th>指标</th><th>设备</th><th>次数</th><th>中位数</th><th>范围 [Min, Max]</th><th>ISMAR 2026 基线</th><th>差值 Δ</th></tr></thead>
+            <tbody>${rowsHtml}</tbody>
+          </table>
+        </div>
+      </details>
+      ${REPORT_STATE.localNoteHtml ? `<div class="report-local-note" id="report-local-note">${REPORT_STATE.localNoteHtml}</div>` : ""}`;
+
+    // Wire interactive switches & downloads
+    out.querySelectorAll("[data-rep-light]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        if (btn.disabled) return;
+        REPORT_STATE.light = btn.dataset.repLight;
+        renderVisualReportPanel();
+      });
+    });
+    out.querySelectorAll("[data-rep-layout]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        REPORT_STATE.layout = btn.dataset.repLayout;
+        renderVisualReportPanel();
+      });
+    });
+    $("btn-rep-dl-png").addEventListener("click", async () => {
+      const dateTag = nowTimestamp24h().slice(0, 10);
+      const scale = REPORT_STATE.layout === "mobile" ? 3 : 2;
+      const fname = `vst_report_${activeLight.toLowerCase()}_${REPORT_STATE.layout}_${dateTag}.png`;
+      try {
+        await exportSvgAsPng(svgStr, fname, scale);
+        showToast(`已导出高清 PNG：${fname}`);
+      } catch (e) {
+        showToast(`PNG 导出失败：${e?.message || e}`);
+      }
+    });
+    $("btn-rep-dl-svg").addEventListener("click", () => {
+      const dateTag = nowTimestamp24h().slice(0, 10);
+      const fname = `vst_report_${activeLight.toLowerCase()}_${REPORT_STATE.layout}_${dateTag}.svg`;
+      downloadTextFile(fname, svgStr, "image/svg+xml;charset=utf-8");
+      showToast(`已导出矢量 SVG：${fname}`);
+    });
+    $("btn-rep-dl-csv").addEventListener("click", () => {
+      const dateTag = nowTimestamp24h().slice(0, 10);
+      downloadTextFile(`vst_benchmark_summary_${dateTag}.csv`, buildSummaryCsvText(summary));
+      showToast("已导出汇总 CSV");
+    });
+    const closeDemoBtn = $("btn-close-demo-report");
+    if (closeDemoBtn) {
+      closeDemoBtn.addEventListener("click", () => {
+        REPORT_STATE.isDemo = false;
+        out.style.display = "none";
+      });
+    }
+  }
+
+  $("btn-run-analyze").addEventListener("click", async () => {
+    const summary = await apiGet("/api/recordings/summary");
+    REPORT_STATE.summary = summary;
+    REPORT_STATE.isDemo = false;
+    REPORT_STATE.localNoteHtml = isStaticMode ? "" : "正在同步调用本地 <code>analyze.py</code> 生成 300 DPI 学术图表...";
+    renderVisualReportPanel();
+    showToast("网页可视化对比报告已生成");
+
+    if (!isStaticMode) {
+      const res = await apiPost("/api/analyze", {});
+      if (res.ok) {
+        REPORT_STATE.localNoteHtml = `<b>本地 Python 分析已完成</b> · 输出目录：<code>${escXml(res.results_dir || "results/")}</code>`;
+      } else {
+        REPORT_STATE.localNoteHtml = `<span style="color:var(--danger);">本地 analyze.py 执行失败：${escXml(res.stderr || res.error || "")}</span>`;
+      }
+      const noteEl = $("report-local-note");
+      if (noteEl) noteEl.innerHTML = REPORT_STATE.localNoteHtml;
     }
   });
 

@@ -4,25 +4,25 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>VST Visual Perception Benchmark Lab</title>
-  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="style.css?v=2" />
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
-      <span>VST Visual Perception Lab</span>
-      <span class="brand-badge">ISMAR 2026 1:1 复刻 · 单人双眼版</span>
+      <span class="brand-title">VST Perception Lab</span>
+      <span class="brand-badge">ISMAR 2026</span>
     </div>
-    <nav class="tabs" id="nav-tabs">
-      <button class="tab-btn active" data-tab="hub">1. 实验总览</button>
-      <button class="tab-btn" data-tab="calibration">2. 仪器与尺寸标定</button>
-      <button class="tab-btn" data-tab="va">3. 视敏度 (VA)</button>
-      <button class="tab-btn" data-tab="dva">4. 动态视敏度 (DVA·拖影)</button>
-      <button class="tab-btn" data-tab="cs">5. 对比度 (CS)</button>
-      <button class="tab-btn" data-tab="cv">6. 色觉 (CV)</button>
+    <nav class="tabs" id="nav-tabs" aria-label="主导航">
+      <button class="tab-btn active" data-tab="hub">1. 总览</button>
+      <button class="tab-btn" data-tab="calibration">2. 标定</button>
+      <button class="tab-btn" data-tab="va">3. 视敏度 VA</button>
+      <button class="tab-btn" data-tab="dva">4. 动态 DVA</button>
+      <button class="tab-btn" data-tab="cs">5. 对比度 CS</button>
+      <button class="tab-btn" data-tab="cv">6. 色觉 CV</button>
     </nav>
     <div class="topbar-right">
       <span id="meter-status-pill" class="pill"><span class="dot"></span>检测校色仪...</span>
-      <button class="btn btn-sm" id="btn-fullscreen-toggle" title="切换浏览器全屏">全屏 (F11)</button>
+      <button class="btn btn-sm" id="btn-fullscreen-toggle" title="切换浏览器全屏 (F11)">全屏</button>
     </div>
   </header>
 
@@ -31,23 +31,32 @@
     <section id="view-hub" class="view active">
       <div class="card">
         <div class="card-header">
-          <div>
-            <h2>单人跨设备实验进度矩阵（目标：VA ×3 · DVA ×3 · CS ×3 · CV ×2）</h2>
+          <div class="card-title-block">
+            <h2>单人跨设备实验进度矩阵</h2>
             <div class="muted" id="hub-subtitle">
               设备：<code>eyes</code> / <code>Vision Pro</code> / <code>Quest 3</code> / <code>Pico Space Pro</code> ·
               光照：按用户实测照度（正常光 / 低光） · 双眼 <code>Both</code>
             </div>
           </div>
-          <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
-            <input type="text" id="custom-device-input" placeholder="+ 自定义头显名 (如 Quest Pro)" style="width:185px;" />
-            <button class="btn btn-sm" id="btn-add-device">添加设备</button>
-            <button class="btn" id="btn-export-summary-csv" title="导出所有测试中位数汇总 CSV">导出汇总 CSV</button>
-            <button class="btn" id="btn-refresh-hub">刷新进度</button>
-            <button class="btn btn-primary" id="btn-run-analyze">生成对比报告与图表</button>
+          <div class="action-group">
+            <button class="btn btn-primary" id="btn-run-analyze">生成可视化报告</button>
+            <button class="btn" id="btn-export-summary-csv" title="导出所有测试中位数汇总 CSV">导出 CSV</button>
+            <button class="btn" id="btn-refresh-hub">刷新</button>
+          </div>
+        </div>
+        <div class="sub-toolbar">
+          <div class="sub-toolbar-meta">
+            <span class="target-chip">目标次数</span>
+            <span>VA ×3 · DVA ×3 · CS ×3 · CV ×2</span>
+            <span class="muted">（点击矩阵格可直达对应测试）</span>
+          </div>
+          <div class="inline-add-group">
+            <input type="text" id="custom-device-input" placeholder="自定义头显名 (如 Quest Pro)" />
+            <button class="btn btn-sm" id="btn-add-device">+ 添加设备</button>
           </div>
         </div>
         <div id="hub-matrix-container"></div>
-        <div id="analyze-output" class="result-box" style="display:none;"></div>
+        <div id="analyze-output" class="report-panel" style="display:none;"></div>
       </div>
 
       <div class="grid-2">
@@ -74,39 +83,38 @@
             <h3>设备固件与显示器元数据记录</h3>
             <button class="btn btn-sm btn-primary" id="btn-save-meta">保存记录</button>
           </div>
-          <div class="form-row">
-            <label class="field" style="flex:1; min-width:160px;">Vision Pro 系统版本
-              <input type="text" id="meta-vp-fw" placeholder="例如 visionOS 2.x" />
+          <div class="meta-grid-3">
+            <label class="field">Vision Pro 系统版本
+              <input type="text" id="meta-vp-fw" placeholder="visionOS 2.x" />
             </label>
-            <label class="field" style="flex:1; min-width:160px;">Quest 3 系统版本
-              <input type="text" id="meta-q3-fw" placeholder="例如 Horizon OS v7x" />
+            <label class="field">Quest 3 系统版本
+              <input type="text" id="meta-q3-fw" placeholder="Horizon OS v7x" />
+            </label>
+            <label class="field">Pico Space Pro 版本
+              <input type="text" id="meta-pico-fw" placeholder="PICO OS x.x" />
             </label>
           </div>
-          <div class="form-row">
-            <label class="field" style="flex:1; min-width:150px;">Pico Space Pro 系统版本
-              <input type="text" id="meta-pico-fw" placeholder="例如 PICO OS x.x" />
-            </label>
-            <label class="field" style="flex:1; min-width:180px;">显示器型号（自动读 EDID，可手工补充具体型号）
+          <div class="form-row align-end" style="margin-bottom:6px;">
+            <label class="field" style="flex:1; min-width:200px;">显示器型号（自动读 EDID，可手工补充）
               <input type="text" id="meta-monitor" placeholder="例如 LG ULTRAGEAR+ (GSM5BEE)" />
             </label>
-            <button class="btn btn-sm" id="btn-detect-display" style="align-self:flex-end;" title="根据浏览器当前所在屏幕自动读取 EDID 型号">识别当前屏幕</button>
+            <button class="btn" id="btn-detect-display" title="根据浏览器当前所在屏幕自动读取 EDID 型号">识别当前屏幕</button>
           </div>
-          <div class="muted" id="detected-display-hint" style="margin:-6px 0 10px; font-size:12px;"></div>
-          <div class="form-row">
-            <label class="field" style="width:130px;">显示器亮度档 (%)
-              <input type="text" id="meta-monitor-pct" placeholder="例如 100%" />
+          <div class="muted" id="detected-display-hint" style="margin:0 0 12px; font-size:12px;"></div>
+          <div class="form-row align-end">
+            <label class="field" style="width:118px;">亮度档 (%)
+              <input type="text" id="meta-monitor-pct" placeholder="100%" />
             </label>
-            <label class="field" style="flex:1; min-width:160px;">实测白场亮度 cd/m²（自动同步灰阶 255）
+            <label class="field" style="flex:1; min-width:160px;">实测白场亮度 cd/m²（同步灰阶 255）
               <input type="number" step="0.1" id="meta-monitor-nits" placeholder="例如 180.5（或点右侧测白场）" />
             </label>
-            <button class="btn btn-sm" id="btn-measure-white-nits" style="align-self:flex-end;" title="使用 i1Display Pro 在屏幕中心测量 RGB 255 纯白亮度并同步至灰阶标定表">测白场 (RGB 255)</button>
+            <button class="btn" id="btn-measure-white-nits" title="使用 i1Display Pro 在屏幕中心测量 RGB 255 纯白亮度并同步至灰阶标定表">测白场 (255)</button>
           </div>
-          <div class="muted">
-            当前环境光实测：
-            正常光 <b id="hub-lux-normal">未测</b> ·
-            低光 <b id="hub-lux-low">未测</b> ·
-            白场 <b id="hub-white-nits">未测</b> ·
-            灰阶标定 <b id="hub-gray-status">未完成</b>
+          <div class="meta-status-strip muted">
+            <span>正常光 <b id="hub-lux-normal">未测</b></span>
+            <span>低光 <b id="hub-lux-low">未测</b></span>
+            <span>白场 <b id="hub-white-nits">未测</b></span>
+            <span>灰阶标定 <b id="hub-gray-status">未完成</b></span>
           </div>
         </div>
       </div>
@@ -139,17 +147,18 @@
             <h2>1. i1Display Pro 联机 & 环境照度测量</h2>
             <button class="btn btn-sm" id="btn-check-meter">重新检测</button>
           </div>
-          <div class="form-row">
-            <label class="field" style="flex:1;">ArgyllCMS <code>spotread.exe</code> 路径
+          <div class="form-row align-end">
+            <label class="field" style="flex:1; min-width:180px;">
+              <span>ArgyllCMS <code>spotread.exe</code> 路径</span>
               <input type="text" id="cal-spotread-path" placeholder="C:\Argyll_V3.3.0\bin\spotread.exe" />
             </label>
-            <label class="field" style="width:110px;">屏幕模式
+            <label class="field" style="width:116px;">屏幕模式
               <select id="cal-display-flag">
                 <option value="l">LCD (-y l)</option>
                 <option value="c">CRT (-y c)</option>
               </select>
             </label>
-            <button class="btn btn-sm" id="btn-save-spotread" style="align-self:flex-end;">保存路径</button>
+            <button class="btn" id="btn-save-spotread">保存路径</button>
           </div>
 
           <p class="muted" style="margin:6px 0 12px;">
@@ -261,25 +270,27 @@
 
       <!-- 16-step Grayscale Luminance Calibration -->
       <div class="card">
-        <div class="card-header">
-          <div>
+        <div class="card-header" style="margin-bottom:10px;">
+          <div class="card-title-block">
             <h2>3. 对比度 (CS) 灰阶亮度标定（Grayscale → 物理 Weber logCS）</h2>
             <div class="muted">
-              <b>有校色仪用户</b>：拨开 i1Display Pro 柔光罩贴紧屏幕中央，一键自动连测 16 档灰阶获取真实物理亮度。<br/>
-              <b>无校色仪用户</b>：无需实测，系统会自动套用下方选中的<b>标准显示 EOTF 默认曲线</b>（默认 IEC 61966-2-1 标准 sRGB，在典型桌面屏上与实测偏差仅 ±0.03 logCS）。
+              <b>有校色仪</b>：拨开 i1Display Pro 柔光罩贴紧屏幕中央，一键连测 16 档灰阶获取物理亮度。
+              <b>无校色仪</b>：无需实测，系统自动套用下方标准 EOTF 默认曲线（默认 IEC 61966-2-1 标准 sRGB，典型桌面屏偏差仅 ±0.03 logCS）。
             </div>
           </div>
-          <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
-            <label class="field" style="flex-direction:row; align-items:center; gap:6px;">
-              <span>无校色仪默认曲线：</span>
-              <select id="cal-default-curve" style="padding:5px 8px; font-size:12.5px;">
-                <option value="srgb">标准 sRGB (IEC 61966-2-1，推荐)</option>
-                <option value="gamma22">纯 Gamma 2.2 (典型 IPS/LCD)</option>
-                <option value="gamma24">Gamma 2.4 (暗室 OLED / BT.1886)</option>
-              </select>
-            </label>
-            <button class="btn btn-primary" id="btn-auto-sweep">一键自动连测 16 档灰阶</button>
+        </div>
+        <div class="sub-toolbar">
+          <label class="inline-select-label">
+            <span>无校色仪默认曲线</span>
+            <select id="cal-default-curve">
+              <option value="srgb">标准 sRGB (IEC 61966-2-1，推荐)</option>
+              <option value="gamma22">纯 Gamma 2.2 (典型 IPS/LCD)</option>
+              <option value="gamma24">Gamma 2.4 (暗室 OLED / BT.1886)</option>
+            </select>
+          </label>
+          <div class="action-group">
             <button class="btn" id="btn-save-gray-cal">保存标定表</button>
+            <button class="btn btn-primary" id="btn-auto-sweep">一键自动连测 16 档灰阶</button>
           </div>
         </div>
 
@@ -541,6 +552,6 @@
 
   <div id="toast" class="toast"></div>
 
-  <script src="app.js?v=10"></script>
+  <script src="app.js?v=11"></script>
 </body>
 </html>
