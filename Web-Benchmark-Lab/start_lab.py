@@ -63,7 +63,7 @@ def discover_spotread() -> str:
         candidates.append(Path(which_sr))
 
     # Common ArgyllCMS installation paths (Windows)
-    for root in (Path(r"C:\"), Path(r"C:\Program Files"), Path(r"C:\Program Files (x86)")):
+    for root in (Path("C:/"), Path(r"C:\Program Files"), Path(r"C:\Program Files (x86)")):
         if root.is_dir():
             for p in sorted(root.glob("Argyll*/bin/spotread.exe"), reverse=True):
                 candidates.append(p)
