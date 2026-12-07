@@ -54,6 +54,28 @@ DEVICE_COLORS = {
     "Quest 3": "#d97706",
     "Quest Pro": "#64748b",
 }
+EXTRA_DEVICE_COLORS = ["#7c3aed", "#0891b2", "#be123c", "#4d7c0f", "#b45309"]
+
+
+def get_active_devices(cfg: dict[str, Any], ours_df: pd.DataFrame) -> tuple[list[str], list[str]]:
+    """Return (devices_ours, devices_plot) dynamically including user custom devices & recorded devices."""
+    customs = [str(d).strip() for d in (cfg.get("custom_devices") or []) if str(d).strip()]
+    recorded = [str(d).strip() for d in ours_df["device"].dropna().unique().tolist()] if not ours_df.empty else []
+
+    devices_ours = list(DEVICES_OURS)
+    for d in customs + recorded:
+        if d and d not in devices_ours:
+            devices_ours.append(d)
+
+    devices_plot = list(DEVICES_PLOT)
+    for d in devices_ours:
+        if d not in devices_plot:
+            devices_plot.append(d)
+    return devices_ours, devices_plot
+
+
+def get_device_color(dev: str, idx: int = 0) -> str:
+    return DEVICE_COLORS.get(dev, EXTRA_DEVICE_COLORS[idx % len(EXTRA_DEVICE_COLORS)])
 
 
 def load_config() -> dict[str, Any]:
@@ -228,8 +250,9 @@ def load_ismar_baseline() -> pd.DataFrame:
     return df
 
 
-def build_summary_table(ours_df: pd.DataFrame, ismar_df: pd.DataFrame) -> pd.DataFrame:
+def build_summary_table(ours_df: pd.DataFrame, ismar_df: pd.DataFrame, cfg: dict[str, Any] | None = None) -> pd.DataFrame:
     rows: list[dict[str, Any]] = []
+    devices_ours, _ = get_active_devices(cfg or {}, ours_df)
     has_any_dva = not ours_df[ours_df["metric"] == "DVA_logMAR"].empty
     metrics_list = ["logMAR", "DVA_logMAR", "logCS", "TES"] if has_any_dva else ["logMAR", "logCS", "TES"]
     for light in LIGHTS:
@@ -238,7 +261,7 @@ def build_summary_table(ours_df: pd.DataFrame, ismar_df: pd.DataFrame) -> pd.Dat
             eyes_sub = ours_df[(ours_df["light"] == light) & (ours_df["metric"] == metric) & (ours_df["device"] == "eyes")]
             eyes_med = float(eyes_sub["value"].median()) if not eyes_sub.empty else float("nan")
 
-            for dev in DEVICES_OURS:
+            for dev in devices_ours:
                 sub = ours_df[(ours_df["light"] == light) & (ours_df["metric"] == metric) & (ours_df["device"] == dev)]
                 ismar_sub = (
                     ismar_df[(ismar_df["Light"] == light) & (ismar_df["Device"] == dev)][metric]
@@ -294,8 +317,10 @@ def plot_light_comparison(
         ("TES", "色觉总误差分 TES", "↓ 越低越准确", 16.0, "优秀色觉线 (16)"),
     ])
 
+    devices_ours, devices_plot = get_active_devices(cfg, ours_df)
     ncols = len(metric_specs)
-    fig, axes = plt.subplots(1, ncols, figsize=(17.2 if ncols == 3 else 21.8, 6.8), dpi=300)
+    extra_w = max(0, len(devices_plot) - 5) * 1.4
+    fig, axes = plt.subplots(1, ncols, figsize=((17.2 if ncols == 3 else 21.8) + extra_w, 6.8), dpi=300)
     fig.patch.set_facecolor("#ffffff")
 
     amb_i = cfg.get("ambient", {}).get(light, {})
@@ -312,10 +337,10 @@ def plot_light_comparison(
     for col_idx, (metric, title_main, dir_hint, ref_line, ref_label) in enumerate(metric_specs):
         ax = axes[col_idx]
         ax.set_facecolor("#fcfcfd")
-        positions = np.arange(len(DEVICES_PLOT), dtype=float)
+        positions = np.arange(len(devices_plot), dtype=float)
         all_y_vals: list[float] = [ref_line]
 
-        for idx, dev in enumerate(DEVICES_PLOT):
+        for idx, dev in enumerate(devices_plot):
             pos = positions[idx]
             sub_b = (
                 ismar_df[(ismar_df["Light"] == light) & (ismar_df["Device"] == dev)][metric].dropna()
@@ -324,7 +349,7 @@ def plot_light_comparison(
             )
             sub_o = (
                 ours_df[(ours_df["light"] == light) & (ours_df["metric"] == metric) & (ours_df["device"] == dev)]["value"].dropna()
-                if dev in DEVICES_OURS
+                if dev in devices_ours
                 else pd.Series(dtype=float)
             )
 
@@ -355,7 +380,7 @@ def plot_light_comparison(
                 all_y_vals.extend(sub_o.tolist())
                 med_o = float(sub_o.median())
                 vmin_o, vmax_o = float(sub_o.min()), float(sub_o.max())
-                col_c = DEVICE_COLORS.get(dev, "#111111")
+                col_c = get_device_color(dev, idx)
 
                 # Individual run points
                 if len(sub_o) > 1:
@@ -395,7 +420,7 @@ def plot_light_comparison(
         # Reference horizontal threshold line
         ax.axhline(ref_line, ls="--", lw=1.25, color="#64748b", alpha=0.7, zorder=1)
         ax.text(
-            len(DEVICES_PLOT) - 0.52, ref_line, f" {ref_label}",
+            len(devices_plot) - 0.52, ref_line, f" {ref_label}",
             ha="right", va="bottom", fontsize=8, color="#64748b",
             bbox=dict(boxstyle="round,pad=0.12", facecolor="#fcfcfd", edgecolor="none", alpha=0.8),
         )
@@ -406,12 +431,12 @@ def plot_light_comparison(
         ax.set_ylim(y_min_v - 0.10 * y_span, y_max_v + 0.24 * y_span)
 
         # Subtle vertical dividers between devices
-        for sep in np.arange(len(DEVICES_PLOT) - 1) + 0.5:
+        for sep in np.arange(len(devices_plot) - 1) + 0.5:
             ax.axvline(sep, color="#e2e8f0", lw=0.8, ls=":", zorder=0)
 
-        ax.set_xlim(-0.55, len(DEVICES_PLOT) - 0.45)
+        ax.set_xlim(-0.55, len(devices_plot) - 0.45)
         ax.set_xticks(positions)
-        ax.set_xticklabels(DEVICES_PLOT, fontsize=9.8, fontweight="bold")
+        ax.set_xticklabels(devices_plot, fontsize=9.2 if len(devices_plot) > 5 else 9.8, fontweight="bold")
         ax.tick_params(axis="y", labelsize=9.2)
         ax.grid(True, axis="y", color="#e2e8f0", lw=0.8, alpha=0.85, zorder=0)
         ax.spines["top"].set_visible(False)
@@ -1832,7 +1857,7 @@ def main() -> None:
 
     ours_df = load_our_recordings(cfg, xs, ys, l_bg)
     ismar_df = load_ismar_baseline()
-    summary_df = build_summary_table(ours_df, ismar_df)
+    summary_df = build_summary_table(ours_df, ismar_df, cfg)
 
     csv_out = RESULTS_DIR / "benchmark_summary.csv"
     summary_df.to_csv(csv_out, index=False, encoding="utf-8-sig")

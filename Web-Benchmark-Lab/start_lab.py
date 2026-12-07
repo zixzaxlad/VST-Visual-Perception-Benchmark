@@ -553,8 +553,13 @@ def save_recording(payload: dict[str, Any], cfg: dict[str, Any]) -> dict[str, An
 def scan_recordings(cfg: dict[str, Any]) -> dict[str, Any]:
     """Scan recordings/ and return progress matrix + recent run summaries."""
     RECORDINGS_DIR.mkdir(parents=True, exist_ok=True)
+    customs = [str(d).strip() for d in (cfg.get("custom_devices") or []) if str(d).strip()]
+    all_devices = list(DEVICES)
+    for d in customs:
+        if d not in all_devices:
+            all_devices.append(d)
     counts: dict[str, dict[str, dict[str, list[dict[str, Any]]]]] = {
-        light: {dev: {"VA": [], "DVA": [], "CS": [], "CV": []} for dev in DEVICES}
+        light: {dev: {"VA": [], "DVA": [], "CS": [], "CV": []} for dev in all_devices}
         for light in LIGHT_LEVELS
     }
     recent: list[dict[str, Any]] = []
@@ -612,7 +617,9 @@ def scan_recordings(cfg: dict[str, Any]) -> dict[str, Any]:
                 "mtime": datetime.datetime.fromtimestamp(fpath.stat().st_mtime).strftime("%Y-%m-%d %H:%M:%S"),
             }
             recent.append(entry)
-            if light in counts and dev in counts[light]:
+            if light in counts and dev:
+                if dev not in counts[light]:
+                    counts[light][dev] = {"VA": [], "DVA": [], "CS": [], "CV": []}
                 counts[light][dev][ttype].append(entry)
         except Exception:
             continue

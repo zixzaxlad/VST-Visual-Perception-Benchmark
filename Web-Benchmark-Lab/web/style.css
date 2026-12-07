@@ -255,6 +255,60 @@ html, body {
   font-size: 12.5px;
 }
 
+.custom-devices-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: -6px 0 12px;
+  padding: 8px 12px;
+  background: #f8fafc;
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+  font-size: 12.5px;
+}
+
+.custom-dev-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 6px 3px 10px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.custom-dev-del {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: var(--surface-muted);
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  transition: all 0.12s ease;
+}
+
+.custom-dev-del:hover {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.dev-name-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .inline-select-label {
   display: inline-flex;
   align-items: center;
@@ -1025,7 +1079,7 @@ code {
 
 .report-svg-stage {
   display: flex;
-  justify-content: center;
+  justify-content: flex-start;
   align-items: flex-start;
   background: #ede9e0;
   border: 1px solid #d9d3c7;
@@ -1036,15 +1090,15 @@ code {
 
 .report-svg-stage svg {
   display: block;
+  margin: 0 auto;
   max-width: 100%;
   height: auto;
   border-radius: 4px;
   box-shadow: 0 4px 18px rgba(30, 29, 27, 0.08);
 }
 
-.report-svg-stage.mobile-mode svg {
-  max-width: 440px;
-  width: 100%;
+.report-svg-stage.wide-chart svg {
+  max-width: none;
 }
 
 .report-details {

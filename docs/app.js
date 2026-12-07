@@ -509,27 +509,82 @@
       const lInfo = appConfig?.ambient?.Low?.measured_lux;
       const nTxt = nInfo != null ? `${Number(nInfo).toFixed(1)} lux` : "待测";
       const lTxt = lInfo != null ? `${Number(lInfo).toFixed(1)} lux` : "待测";
-      sub.innerHTML = `设备：<code>eyes</code> / <code>Vision Pro</code> / <code>Quest 3</code> / <code>Pico Space Pro</code> · 实测光照：<code>Normal ${nTxt}</code> & <code>Low ${lTxt}</code>（论文参考 572 / 117 lux）· 双眼 <code>Both</code>`;
+      const devHtml = DEVICES.map((d) => `<code>${escXml(d)}</code>`).join(" / ");
+      sub.innerHTML = `设备：${devHtml} · 实测光照：<code>Normal ${nTxt}</code> & <code>Low ${lTxt}</code>（论文参考 572 / 117 lux）· 双眼 <code>Both</code>`;
     }
+  }
+
+  function renderCustomDevicesBar() {
+    const bar = $("custom-devices-bar");
+    if (!bar) return;
+    const customs = Array.isArray(appConfig?.custom_devices) ? appConfig.custom_devices.filter((d) => d && !DEFAULT_DEVICES.includes(d)) : [];
+    if (!customs.length) {
+      bar.style.display = "none";
+      bar.innerHTML = "";
+      return;
+    }
+    bar.style.display = "flex";
+    bar.innerHTML = `<span class="muted" style="font-weight:600;">已添加自定义设备（点击 × 移除）：</span>` +
+      customs
+        .map(
+          (d) => `<span class="custom-dev-chip">
+            <span>${escXml(d)}</span>
+            <button type="button" class="custom-dev-del" data-remove-device="${escXml(d)}" title="移除自定义设备 ${escXml(d)}">×</button>
+          </span>`
+        )
+        .join("");
+    bar.querySelectorAll("[data-remove-device]").forEach((btn) => {
+      btn.addEventListener("click", () => removeCustomDevice(btn.dataset.removeDevice));
+    });
+  }
+
+  async function removeCustomDevice(name) {
+    if (!name || DEFAULT_DEVICES.includes(name)) return;
+    const recCount = LIGHTS.reduce((acc, lt) => {
+      const rec = lastSummaryData?.counts?.[lt]?.[name];
+      if (!rec) return acc;
+      return acc + ["VA", "DVA", "CS", "CV"].reduce((s, t) => s + (rec[t]?.length || 0), 0);
+    }, 0);
+    const msg = recCount > 0
+      ? `确认从设备列表移除「${name}」？\n（该设备已有的 ${recCount} 条测试记录不会被删除，你仍可在下方“最近记录”中查看或单独删除。）`
+      : `确认移除自定义设备「${name}」？`;
+    if (!confirm(msg)) return;
+    appConfig.custom_devices = (appConfig.custom_devices || []).filter((d) => d !== name);
+    await apiPost("/api/config", { custom_devices: appConfig.custom_devices });
+    await refreshHub();
+    await syncOpenVisualReport();
+    showToast(`已移除自定义设备：${name}`);
+  }
+
+  async function syncOpenVisualReport() {
+    const out = $("analyze-output");
+    if (!out || out.style.display === "none" || REPORT_STATE.isDemo) return;
+    REPORT_STATE.summary = await apiGet("/api/recordings/summary");
+    renderVisualReportPanel();
   }
 
   // ---------- Hub & Progress Matrix ----------
   async function refreshHub() {
     syncDeviceSelectors();
     syncLightSelectors();
+    renderCustomDevicesBar();
     const summary = await apiGet("/api/recordings/summary");
     const container = $("hub-matrix-container");
     if (!summary.ok) return;
     lastSummaryData = summary;
 
+    const customSet = new Set(appConfig?.custom_devices || []);
     let html = "";
     for (const light of LIGHTS) {
       const lightLabel = formatLightLabel(light, true);
       html += `<h3 style="margin:12px 0 6px;">${lightLabel}</h3>`;
       html += `<table><thead><tr><th>设备</th><th>VA 静态视敏度 (3)</th><th>DVA 动态拖影 (3)</th><th>CS 对比度 (3)</th><th>CV 色觉 (2)</th></tr></thead><tbody>`;
       for (const dev of DEVICES) {
-        const rec = summary.counts[light][dev];
-        html += `<tr><td><b>${dev}</b></td>`;
+        const rec = summary.counts?.[light]?.[dev] || { VA: [], DVA: [], CS: [], CV: [] };
+        const delBtn = customSet.has(dev) && !DEFAULT_DEVICES.includes(dev)
+          ? `<button type="button" class="custom-dev-del" data-remove-device="${escXml(dev)}" title="移除自定义设备 ${escXml(dev)}">×</button>`
+          : "";
+        html += `<tr><td><span class="dev-name-cell"><b>${escXml(dev)}</b>${delBtn}</span></td>`;
         for (const ttype of ["VA", "DVA", "CS", "CV"]) {
           const arr = rec[ttype] || [];
           const n = arr.length;
@@ -543,13 +598,20 @@
               medStr = ttype === "CV" ? ` · 中位 ${Math.round(mid)}` : ` · 中位 ${mid.toFixed(2)}`;
             }
           }
-          html += `<td><button class="matrix-cell ${cls}" data-jump-type="${ttype}" data-jump-light="${light}" data-jump-device="${dev}">${n} / ${target}${medStr}</button></td>`;
+          html += `<td><button class="matrix-cell ${cls}" data-jump-type="${ttype}" data-jump-light="${light}" data-jump-device="${escXml(dev)}">${n} / ${target}${medStr}</button></td>`;
         }
         html += `</tr>`;
       }
       html += `</tbody></table>`;
     }
     container.innerHTML = html;
+
+    container.querySelectorAll("[data-remove-device]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        removeCustomDevice(btn.dataset.removeDevice);
+      });
+    });
 
     container.querySelectorAll(".matrix-cell").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -627,7 +689,7 @@
 
   $("btn-refresh-hub").addEventListener("click", refreshHub);
 
-  $("btn-add-device").addEventListener("click", async () => {
+  async function addCustomDevice() {
     const inp = $("custom-device-input");
     const name = inp.value.trim();
     if (!name) return;
@@ -638,8 +700,17 @@
     appConfig.custom_devices = [...(appConfig.custom_devices || []), name];
     await apiPost("/api/config", { custom_devices: appConfig.custom_devices });
     inp.value = "";
-    refreshHub();
+    await refreshHub();
+    await syncOpenVisualReport();
     showToast(`已添加自定义设备：${name}`);
+  }
+
+  $("btn-add-device").addEventListener("click", addCustomDevice);
+  $("custom-device-input").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      addCustomDevice();
+    }
   });
 
   function buildSummaryCsvText(summary) {
@@ -730,7 +801,6 @@
   // ---------- In-Browser Visual Report & Pure-SVG Charts ----------
   const REPORT_STATE = {
     light: "Normal",
-    layout: "desktop", // "desktop" | "mobile"
     isDemo: false,
     summary: null,
     localNoteHtml: "",
@@ -799,18 +869,22 @@
     };
   }
 
-  function collectLightStats(summary, light) {
+  function collectLightStats(summary, light, isDemo = false) {
     const lightMap = summary?.counts?.[light] || {};
+    const customSet = new Set(!isDemo && Array.isArray(appConfig?.custom_devices) ? appConfig.custom_devices : []);
     const orderedDevs = [];
     const seen = new Set();
     for (const d of DEVICES) {
-      if (lightMap[d]) {
+      if (lightMap[d] || customSet.has(d)) {
         orderedDevs.push(d);
         seen.add(d);
       }
     }
     for (const d of Object.keys(lightMap)) {
-      if (!seen.has(d)) orderedDevs.push(d);
+      if (!seen.has(d)) {
+        orderedDevs.push(d);
+        seen.add(d);
+      }
     }
 
     const activeDevices = [];
@@ -838,7 +912,7 @@
           };
         }
       }
-      if (devHasAny) activeDevices.push(dev);
+      if (devHasAny || customSet.has(dev)) activeDevices.push(dev);
     }
     return { activeDevices, stats, totalRuns, hasDva };
   }
@@ -984,15 +1058,21 @@
   }
 
   function buildDesktopReportSvg(data, light, isDemo) {
-    const W = 1200;
-    const H = 650;
-    const { activeDevices, stats, hasDva } = data;
+    const { activeDevices, stats } = data;
+    // Always include all 4 benchmark dimensions (VA, DVA motion blur, CS, CV)
     const metrics = [
       { key: "VA", refKey: "logMAR", title: "静态视敏度 VA", unit: "logMAR", dir: "越低越好 ↓" },
-      ...(hasDva ? [{ key: "DVA", refKey: "DVA_logMAR", title: "动态视敏度 DVA", unit: "logMAR", dir: "越低越好 ↓" }] : []),
+      { key: "DVA", refKey: "DVA_logMAR", title: "动态拖影 DVA", unit: "logMAR", dir: "越低越好 ↓" },
       { key: "CS", refKey: "logCS", title: "对比敏感度 CS", unit: "logCS", dir: "越高越好 ↑" },
       { key: "CV", refKey: "TES", title: "色觉排序 CV", unit: "TES", dir: "越低越好 ↓" },
     ];
+
+    const marginX = 40;
+    const gap = 16;
+    // Scale width cleanly when custom devices push total device count above 4
+    const minPanelW = Math.max(264, 66 + Math.max(activeDevices.length, 4) * 56);
+    const W = Math.max(1200, marginX * 2 + gap * (metrics.length - 1) + minPanelW * metrics.length);
+    const H = 650;
 
     const fontSans = "'Segoe UI', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif";
     const fontMono = "ui-monospace, Consolas, Menlo, monospace";
@@ -1000,8 +1080,6 @@
     const metaText = getCalibrationMetaText(light, isDemo);
     const dateStr = nowTimestamp24h().slice(0, 10).replace(/_/g, "-");
 
-    const marginX = 40;
-    const gap = metrics.length === 4 ? 16 : 22;
     const panelW = (W - marginX * 2 - gap * (metrics.length - 1)) / metrics.length;
     const panelY = 108;
     const panelH = 468;
@@ -1147,144 +1225,7 @@
 
     parts.push(`<text x="${W - marginX}" y="${ly}" text-anchor="end" font-family="${fontMono}" font-size="11" fill="#8A8478">VST Visual Perception Lab · Web Report</text>`);
     parts.push(`</svg>`);
-    return parts.join("\n");
-  }
-
-  function buildMobileReportSvg(data, light, isDemo) {
-    const W = 576;
-    const H = 1024;
-    const { activeDevices, stats, hasDva } = data;
-    const metrics = [
-      { key: "VA", refKey: "logMAR", title: "静态视敏度 VA", unit: "logMAR", dir: "越低越好 ↓", lowerBetter: true },
-      ...(hasDva ? [{ key: "DVA", refKey: "DVA_logMAR", title: "动态拖影 DVA", unit: "logMAR", dir: "越低越好 ↓", lowerBetter: true }] : []),
-      { key: "CS", refKey: "logCS", title: "对比敏感度 CS", unit: "logCS", dir: "越高越好 ↑", lowerBetter: false },
-      { key: "CV", refKey: "TES", title: "色觉排序 CV", unit: "TES", dir: "越低越好 ↓", lowerBetter: true },
-    ];
-
-    const fontSans = "'Segoe UI', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif";
-    const fontMono = "ui-monospace, Consolas, Menlo, monospace";
-    const lightZh = light === "Normal" ? "Normal 正常光" : "Low 低光";
-    const metaText = getCalibrationMetaText(light, isDemo);
-    const { bullets } = buildReportTakeaways(data, light);
-    const padX = 28;
-
-    const parts = [];
-    parts.push(`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">`);
-    parts.push(`<rect x="0" y="0" width="${W}" height="${H}" fill="#F4F1EA" />`);
-    parts.push(`<rect x="0" y="0" width="${W}" height="6" fill="#C93B22" />`);
-
-    // Header
-    parts.push(`<text x="${padX}" y="34" font-family="${fontMono}" font-size="10.5" font-weight="700" letter-spacing="1.2" fill="#757066">VST VISUAL BENCHMARK · 9:16 EDITORIAL REPORT</text>`);
-    parts.push(`<text x="${padX}" y="66" font-family="${fontSans}" font-size="24" font-weight="800" fill="#1E1D1B">透视视觉评测 · ${escXml(lightZh)}</text>`);
-    parts.push(`<text x="${padX}" y="90" font-family="${fontSans}" font-size="12" font-weight="600" fill="${isDemo ? "#B45309" : "#1D5B47"}">${escXml(metaText)}</text>`);
-    parts.push(`<text x="${padX}" y="110" font-family="${fontSans}" font-size="11.5" fill="#6E695F">设备：${escXml(activeDevices.join(" · "))}（双眼 Both）</text>`);
-    parts.push(`<line x1="${padX}" y1="124" x2="${W - padX}" y2="124" stroke="#D5CEC0" stroke-width="1.2" />`);
-
-    // Metric horizontal sections
-    const secTop = 136;
-    const secBottom = 816;
-    const secGap = 12;
-    const secH = (secBottom - secTop - secGap * (metrics.length - 1)) / metrics.length;
-
-    metrics.forEach((m, mi) => {
-      const sy = secTop + mi * (secH + secGap);
-      parts.push(`<rect x="${padX}" y="${sy.toFixed(1)}" width="${W - padX * 2}" height="${secH.toFixed(1)}" rx="6" fill="#FAF8F3" stroke="#DDD6C7" stroke-width="1.1" />`);
-      parts.push(`<text x="${padX + 14}" y="${(sy + 23).toFixed(1)}" font-family="${fontSans}" font-size="14" font-weight="800" fill="#1E1D1B">${escXml(m.title)}</text>`);
-      parts.push(`<text x="${W - padX - 14}" y="${(sy + 22).toFixed(1)}" text-anchor="end" font-family="${fontSans}" font-size="11" font-weight="700" fill="#757066">${escXml(m.unit)} · ${escXml(m.dir)}</text>`);
-
-      const allVals = [];
-      for (const dev of activeDevices) {
-        const s = stats[m.key][dev];
-        if (s) allVals.push(s.min, s.med, s.max);
-        const ref = ISMAR_BASELINES[light]?.[m.refKey]?.[dev];
-        if (ref != null) allVals.push(ref);
-      }
-
-      if (!allVals.length) {
-        parts.push(`<text x="${W / 2}" y="${(sy + secH / 2 + 8).toFixed(1)}" text-anchor="middle" font-family="${fontSans}" font-size="12" fill="#8C867B">暂无数据</text>`);
-        return;
-      }
-
-      // Identify winning headset
-      const hs = activeDevices.filter((d) => d !== "eyes" && stats[m.key][d]);
-      let winner = null;
-      if (hs.length >= 2) {
-        hs.sort((a, b) => (m.lowerBetter ? stats[m.key][a].med - stats[m.key][b].med : stats[m.key][b].med - stats[m.key][a].med));
-        winner = hs[0];
-      }
-
-      const axis = computeNiceAxis(allVals, m.key);
-      const trackL = padX + 146;
-      const trackR = W - padX - 114;
-      const trackW = trackR - trackL;
-      const xMap = (v) => trackL + ((v - axis.min) / (axis.max - axis.min)) * trackW;
-
-      const rowsTop = sy + 38;
-      const rowsBot = sy + secH - 12;
-      const rowStep = (rowsBot - rowsTop) / Math.max(activeDevices.length, 1);
-
-      activeDevices.forEach((dev, di) => {
-        const ry = rowsTop + rowStep * (di + 0.5);
-        const col = getDeviceColor(dev, di);
-        const s = stats[m.key][dev];
-        const ref = ISMAR_BASELINES[light]?.[m.refKey]?.[dev];
-
-        const shortDev = dev === "eyes" ? "eyes 裸眼" : dev.length > 16 ? dev.slice(0, 15) + "…" : dev;
-        const winTag = dev === winner ? " ★" : "";
-        parts.push(`<text x="${padX + 14}" y="${(ry + 4).toFixed(1)}" font-family="${fontSans}" font-size="11.8" font-weight="${dev === winner ? "800" : "600"}" fill="${dev === winner ? col : "#2B2925"}">${escXml(shortDev + winTag)}</text>`);
-
-        // Track rail
-        parts.push(`<line x1="${trackL}" y1="${ry.toFixed(1)}" x2="${trackR}" y2="${ry.toFixed(1)}" stroke="#E6E0D3" stroke-width="3" stroke-linecap="round" />`);
-
-        if (ref != null) {
-          const rx = xMap(ref);
-          const r = 4.6;
-          parts.push(`<polygon points="${rx.toFixed(1)},${(ry - r).toFixed(1)} ${(rx + r).toFixed(1)},${ry.toFixed(1)} ${rx.toFixed(1)},${(ry + r).toFixed(1)} ${(rx - r).toFixed(1)},${ry.toFixed(1)}" fill="#FAF8F3" stroke="#757066" stroke-width="1.6" />`);
-        }
-
-        if (s) {
-          const xMed = xMap(s.med);
-          const xMin = xMap(s.min);
-          const xMax = xMap(s.max);
-          if (s.max > s.min) {
-            parts.push(`<line x1="${xMin.toFixed(1)}" y1="${ry.toFixed(1)}" x2="${xMax.toFixed(1)}" y2="${ry.toFixed(1)}" stroke="${col}" stroke-width="5.5" stroke-opacity="0.32" stroke-linecap="round" />`);
-          }
-          parts.push(`<circle cx="${xMed.toFixed(1)}" cy="${ry.toFixed(1)}" r="5.8" fill="${col}" stroke="#FAF8F3" stroke-width="1.8" />`);
-          let extra = "";
-          if (m.key === "DVA" && stats.VA[dev]) {
-            const dlt = s.med - stats.VA[dev].med;
-            extra = ` (Δ${dlt >= 0 ? "+" : ""}${dlt.toFixed(2)})`;
-          }
-          parts.push(`<text x="${W - padX - 14}" y="${(ry + 4).toFixed(1)}" text-anchor="end" font-family="${fontMono}" font-size="11.5" font-weight="700" fill="${col}">${escXml(fmtMetricVal(m.key, s.med) + extra)}</text>`);
-        } else {
-          parts.push(`<text x="${W - padX - 14}" y="${(ry + 4).toFixed(1)}" text-anchor="end" font-family="${fontMono}" font-size="11" fill="#A8A195">未测</text>`);
-        }
-      });
-    });
-
-    // Key Findings Box
-    const boxY = 830;
-    const boxH = 142;
-    parts.push(`<rect x="${padX}" y="${boxY}" width="${W - padX * 2}" height="${boxH}" rx="6" fill="#FAF8F3" stroke="#DDD6C7" stroke-width="1.2" />`);
-    parts.push(`<rect x="${padX}" y="${boxY}" width="4.5" height="${boxH}" rx="2" fill="#C93B22" />`);
-    parts.push(`<text x="${padX + 16}" y="${boxY + 24}" font-family="${fontMono}" font-size="10.5" font-weight="700" letter-spacing="1" fill="#C93B22">KEY FINDINGS · 核心数据结论</text>`);
-    bullets.forEach((b, bi) => {
-      const txt = b.length > 40 ? b.slice(0, 39) + "…" : b;
-      parts.push(`<text x="${padX + 16}" y="${boxY + 50 + bi * 28}" font-family="${fontSans}" font-size="12.5" font-weight="600" fill="#1E1D1B">• ${escXml(txt)}</text>`);
-    });
-
-    // Footer legend
-    const fy = 1002;
-    parts.push(`<circle cx="${padX + 5}" cy="${fy - 4}" r="4.5" fill="#1E1D1B" />`);
-    parts.push(`<text x="${padX + 14}" y="${fy}" font-family="${fontSans}" font-size="11" fill="#5D584F">实测中位</text>`);
-    parts.push(`<line x1="${padX + 74}" y1="${fy - 4}" x2="${padX + 90}" y2="${fy - 4}" stroke="#1E1D1B" stroke-width="4" stroke-opacity="0.35" stroke-linecap="round" />`);
-    parts.push(`<text x="${padX + 96}" y="${fy}" font-family="${fontSans}" font-size="11" fill="#5D584F">范围</text>`);
-    parts.push(`<polygon points="${padX + 136},${fy - 8.5} ${padX + 140.5},${fy - 4} ${padX + 136},${fy + 0.5} ${padX + 131.5},${fy - 4}" fill="#FAF8F3" stroke="#757066" stroke-width="1.5" />`);
-    parts.push(`<text x="${padX + 147}" y="${fy}" font-family="${fontSans}" font-size="11" fill="#5D584F">ISMAR'26 基线  ★ 最佳头显</text>`);
-    parts.push(`<text x="${W - padX}" y="${fy}" text-anchor="end" font-family="${fontMono}" font-size="10.5" fill="#8A8478">VST Perception Lab</text>`);
-
-    parts.push(`</svg>`);
-    return parts.join("\n");
+    return { svg: parts.join("\n"), width: W, height: H };
   }
 
   function exportSvgAsPng(svgString, filename, scale = 2) {
@@ -1344,8 +1285,8 @@
     out.style.display = "block";
 
     const summary = REPORT_STATE.summary;
-    const normalData = collectLightStats(summary, "Normal");
-    const lowData = collectLightStats(summary, "Low");
+    const normalData = collectLightStats(summary, "Normal", REPORT_STATE.isDemo);
+    const lowData = collectLightStats(summary, "Low", REPORT_STATE.isDemo);
 
     if (!normalData.totalRuns && !lowData.totalRuns) {
       out.innerHTML = `
@@ -1376,9 +1317,9 @@
     const activeLight = REPORT_STATE.light;
     const activeData = activeLight === "Normal" ? normalData : lowData;
     const { cards } = buildReportTakeaways(activeData, activeLight);
-    const svgStr = REPORT_STATE.layout === "mobile"
-      ? buildMobileReportSvg(activeData, activeLight, REPORT_STATE.isDemo)
-      : buildDesktopReportSvg(activeData, activeLight, REPORT_STATE.isDemo);
+    const builtChart = buildDesktopReportSvg(activeData, activeLight, REPORT_STATE.isDemo);
+    const svgStr = builtChart.svg;
+    const isWide = builtChart.width > 1200;
 
     // Build summary table rows for active light
     const mapType = { VA: "VA 静态视敏度 ↓", DVA: "DVA 动态拖影 ↓", CS: "CS 对比敏感度 ↑", CV: "CV 色觉排序 ↓" };
@@ -1431,10 +1372,7 @@
             <button type="button" class="seg-btn ${activeLight === "Normal" ? "active" : ""}" data-rep-light="Normal" ${!normalData.totalRuns ? "disabled" : ""}>Normal 正常光 (${normalData.totalRuns})</button>
             <button type="button" class="seg-btn ${activeLight === "Low" ? "active" : ""}" data-rep-light="Low" ${!lowData.totalRuns ? "disabled" : ""}>Low 低光 (${lowData.totalRuns})</button>
           </div>
-          <div class="seg-control" role="tablist" aria-label="图表版式切换">
-            <button type="button" class="seg-btn ${REPORT_STATE.layout === "desktop" ? "active" : ""}" data-rep-layout="desktop">桌面横版对比图</button>
-            <button type="button" class="seg-btn ${REPORT_STATE.layout === "mobile" ? "active" : ""}" data-rep-layout="mobile">手机竖版长图 (9:16)</button>
-          </div>
+          <span class="muted" style="font-size:12px;">四维图表：VA · DVA 拖影 · CS · CV（含自定义设备，手机 9:16 长图仅由本地 <code>analyze.py</code> 生成）</span>
         </div>
         <div class="action-group">
           <button type="button" class="btn btn-sm btn-primary" id="btn-rep-dl-png">下载高清 PNG</button>
@@ -1443,7 +1381,7 @@
         </div>
       </div>
       ${takeawaysHtml}
-      <div class="report-svg-stage ${REPORT_STATE.layout === "mobile" ? "mobile-mode" : ""}" id="report-svg-stage">${svgStr}</div>
+      <div class="report-svg-stage ${isWide ? "wide-chart" : ""}" id="report-svg-stage">${svgStr}</div>
       <details class="report-details">
         <summary>展开明细数据表（${escXml(activeLight)} 光照 · 对照 IEEE ISMAR 2026 基线）</summary>
         <div style="overflow-x:auto;">
@@ -1463,18 +1401,11 @@
         renderVisualReportPanel();
       });
     });
-    out.querySelectorAll("[data-rep-layout]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        REPORT_STATE.layout = btn.dataset.repLayout;
-        renderVisualReportPanel();
-      });
-    });
     $("btn-rep-dl-png").addEventListener("click", async () => {
       const dateTag = nowTimestamp24h().slice(0, 10);
-      const scale = REPORT_STATE.layout === "mobile" ? 3 : 2;
-      const fname = `vst_report_${activeLight.toLowerCase()}_${REPORT_STATE.layout}_${dateTag}.png`;
+      const fname = `vst_report_${activeLight.toLowerCase()}_${dateTag}.png`;
       try {
-        await exportSvgAsPng(svgStr, fname, scale);
+        await exportSvgAsPng(svgStr, fname, 2);
         showToast(`已导出高清 PNG：${fname}`);
       } catch (e) {
         showToast(`PNG 导出失败：${e?.message || e}`);
@@ -1482,7 +1413,7 @@
     });
     $("btn-rep-dl-svg").addEventListener("click", () => {
       const dateTag = nowTimestamp24h().slice(0, 10);
-      const fname = `vst_report_${activeLight.toLowerCase()}_${REPORT_STATE.layout}_${dateTag}.svg`;
+      const fname = `vst_report_${activeLight.toLowerCase()}_${dateTag}.svg`;
       downloadTextFile(fname, svgStr, "image/svg+xml;charset=utf-8");
       showToast(`已导出矢量 SVG：${fname}`);
     });
