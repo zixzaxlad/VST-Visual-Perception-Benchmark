@@ -189,6 +189,10 @@
             <h2>2. 屏幕物理尺寸校准（银行卡 / 直尺）</h2>
             <button class="btn btn-sm btn-primary" id="btn-save-va-cal">保存尺寸校准</button>
           </div>
+          <div class="cal-zoom-banner" id="cal-zoom-banner">
+            <span id="cal-zoom-text">⚠️ 校准与测试前，请务必将<b>浏览器缩放设为 100%</b>（快捷键 <code>Ctrl + 0</code> / macOS <code>⌘ + 0</code>）</span>
+            <span id="cal-zoom-badge">检测中...</span>
+          </div>
           <div class="cal-mode-switch">
             <button type="button" class="cal-mode-btn active" id="btn-cal-mode-card">银行卡 / 身份证校准（免直尺）</button>
             <button type="button" class="cal-mode-btn" id="btn-cal-mode-ruler">直尺校准（2.40 cm 视标 E）</button>
@@ -527,6 +531,6 @@
 
   <div id="toast" class="toast"></div>
 
-  <script src="app.js?v=8"></script>
+  <script src="app.js?v=9"></script>
 </body>
 </html>

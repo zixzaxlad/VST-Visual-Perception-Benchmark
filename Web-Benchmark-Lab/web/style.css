@@ -674,6 +674,28 @@ th {
   font-size: 12.5px;
 }
 
+.cal-zoom-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 12px;
+  margin-bottom: 10px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  background: var(--warn-bg);
+  color: var(--warn);
+  border: 1px solid #fcd34d;
+}
+
+.cal-zoom-banner.ok {
+  background: var(--ok-bg);
+  color: var(--ok);
+  border-color: #86efac;
+}
+
 .cal-mode-switch {
   display: inline-flex;
   background: var(--surface-muted);

@@ -756,6 +756,7 @@
     $("cct-low-input").value = appConfig.ambient?.Low?.cct_k ?? "";
 
     const px = Number(appConfig.va_calibrated_e_px || 91);
+    updateZoomBanner();
     updateVACalPreview(px);
     renderGrayscaleTable();
     renderGrayscaleChart();
@@ -818,6 +819,47 @@
     updateVACalPreview(ePx);
   }
 
+  function estimateBrowserZoom() {
+    // In Chromium/Edge, outerWidth is in OS DIPs while innerWidth is in zoomed CSS px.
+    // Subtract typical ~16px window chrome border when not fullscreen.
+    if (!window.outerWidth || !window.innerWidth) return 1.0;
+    const isFs = Boolean(document.fullscreenElement);
+    const chromeW = isFs ? 0 : 16;
+    const raw = (window.outerWidth - chromeW) / window.innerWidth;
+    if (!isFinite(raw) || raw < 0.25 || raw > 5.0) return 1.0;
+    // Ignore huge discrepancies caused by docked DevTools sidebar
+    if (window.outerHeight && window.innerHeight) {
+      const rawH = window.outerHeight / window.innerHeight;
+      if (Math.abs(raw - rawH) > 0.35 && raw > rawH + 0.3) return Math.max(0.25, Math.min(5.0, rawH));
+    }
+    return raw;
+  }
+
+  function updateZoomBanner() {
+    const banner = $("cal-zoom-banner");
+    const textEl = $("cal-zoom-text");
+    const badgeEl = $("cal-zoom-badge");
+    if (!banner || !badgeEl) return;
+    const z = estimateBrowserZoom();
+    const zPct = Math.round(z * 100);
+    const dpr = (window.devicePixelRatio || 1).toFixed(2);
+    const isNormal = Math.abs(z - 1.0) <= 0.06;
+    banner.classList.toggle("ok", isNormal);
+    if (isNormal) {
+      textEl.innerHTML = `✓ <b>浏览器缩放已处于 100%</b>（请保持 <code>Ctrl + 0</code> 100% 缩放完成校准与测试，避免视标重采样模糊）`;
+      badgeEl.textContent = `浏览器 ~100% · 总 DPR ${dpr}×`;
+    } else {
+      textEl.innerHTML = `⚠️ 检测到<b>浏览器缩放约 ${zPct}%</b>！请先按 <code>Ctrl + 0</code>（macOS <code>⌘ + 0</code>）将<b>浏览器缩放调回 100%</b> 再校准与测试`;
+      badgeEl.textContent = `当前 ~${zPct}% · 总 DPR ${dpr}×`;
+    }
+  }
+
+  window.addEventListener("resize", () => {
+    updateZoomBanner();
+    const curE = Number($("cal-e-px-input")?.value || appConfig?.va_calibrated_e_px || 91);
+    if (curE) updateVACalPreview(curE);
+  });
+
   function guessDefaultDiagonalInches(physW, physH) {
     const aspect = physW / Math.max(1, physH);
     if (aspect > 2.1) return 34.0; // Ultrawide
@@ -830,7 +872,9 @@
 
   async function autoEstimateScreenScale(showMsg = true) {
     const dpr = window.devicePixelRatio || 1;
+    const browserZoom = estimateBrowserZoom();
     const selVal = $("cal-diag-select")?.value || "auto";
+    updateZoomBanner();
 
     // 1. If "auto" and running Local Mode with real EDID physical mm dimensions -> exact EDID calc!
     if (selVal === "auto" && !isStaticMode) {
@@ -842,15 +886,17 @@
         const estE = cssPxPerMm * E_TARGET_MM;
         updateVACalPreview(estE);
         if (showMsg) {
-          showToast(`已按 EDID (${d.native_w}×${d.native_h}, ${d.width_mm}×${d.height_mm}mm, 缩放 ${dpr.toFixed(2)}×) 自动估算：E = ${estE.toFixed(1)} px`, 3600);
+          showToast(`已按 EDID (${d.native_w}×${d.native_h}, ${d.width_mm}×${d.height_mm}mm, DPR ${dpr.toFixed(2)}×) 自动估算：E = ${estE.toFixed(1)} px`, 3600);
         }
         return estE;
       }
     }
 
-    // 2. Browser-only / user-selected diagonal inches + physical screen resolution + DPR
-    const physW = Math.round(window.screen.width * dpr);
-    const physH = Math.round(window.screen.height * dpr);
+    // 2. Browser-only / user-selected diagonal inches:
+    //    screen.width/height are in OS DIPs (invariant to browser zoom), so divide DIP/mm by browserZoom!
+    const osScale = dpr / browserZoom;
+    const physW = Math.round(window.screen.width * osScale);
+    const physH = Math.round(window.screen.height * osScale);
     let diagIn;
     if (selVal === "custom") {
       diagIn = Number($("cal-diag-custom")?.value || 27);
@@ -861,12 +907,13 @@
     }
     if (!diagIn || diagIn < 8 || diagIn > 120) diagIn = 27.0;
 
-    const physPpi = Math.hypot(physW, physH) / diagIn;
-    const cssPxPerMm = physPpi / (25.4 * dpr);
+    const dipPerMm = Math.hypot(window.screen.width, window.screen.height) / (diagIn * 25.4);
+    const cssPxPerMm = dipPerMm / browserZoom;
     const estE = cssPxPerMm * E_TARGET_MM;
     updateVACalPreview(estE);
     if (showMsg) {
-      showToast(`已按 ${diagIn}" 屏幕 (${physW}×${physH}, 缩放 ${dpr.toFixed(2)}×) 估算：E = ${estE.toFixed(1)} px，建议再贴银行卡微调 ±1mm`, 3800);
+      const zoomNote = Math.abs(browserZoom - 1) > 0.06 ? `（已按 ~${Math.round(browserZoom * 100)}% 缩放补偿，仍建议按 Ctrl+0 切回 100%）` : "（浏览器 100%）";
+      showToast(`已按 ${diagIn}" 屏幕估算：E = ${estE.toFixed(1)} px ${zoomNote}`, 4000);
     }
     return estE;
   }
