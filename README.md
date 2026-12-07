@@ -2,11 +2,14 @@
 
 > **Fork Extension — Lightweight Web Benchmark Lab (`Web-Benchmark-Lab/`)**
 >
+> - **🚀 Live Online Web Version (GitHub Pages — zero install!)**: **[https://zixzaxlad.github.io/VST-Visual-Perception-Benchmark/](https://zixzaxlad.github.io/VST-Visual-Perception-Benchmark/)**
+>   *(Runs 100% locally in your browser with `localStorage`, supports VA / DVA / CS / CV, custom headset names, CSV export, and instant ISMAR 2026 baseline comparison — no Unity 6 or Python required!)*
+>
 > This fork extends the original IEEE ISMAR 2026 Unity 6 benchmark with a **zero-Unity, local Python + Web 1:1 replica** in [`Web-Benchmark-Lab/`](Web-Benchmark-Lab/), adding:
-> - **No Unity 6 required**: Runs fullscreen in any desktop browser via `python Web-Benchmark-Lab/start_lab.py` (or `Web-Benchmark-Lab/启动测试实验室.bat`), using the exact upstream `colors.json` and psychophysical algorithms.
-> - **X-Rite i1Display Pro Auto-Calibration**: Built-in ArgyllCMS `spotread` bridge for automatic ambient illuminance (Lux/CCT) readings and 16-step grayscale screen luminance sweeps (`Grayscale → Physical Weber logCS`).
+> - **No Unity 6 required**: Open the online GitHub Pages link directly, or run locally via `python Web-Benchmark-Lab/start_lab.py` (or `Web-Benchmark-Lab/启动测试实验室.bat`), using the exact upstream `colors.json` and psychophysical algorithms.
+> - **X-Rite i1Display Pro Auto-Calibration (Local Mode)**: Built-in ArgyllCMS `spotread` bridge for automatic ambient illuminance (Lux/CCT) readings and 16-step grayscale screen luminance sweeps (`Grayscale → Physical Weber logCS`).
 > - **Dynamic Visual Acuity (DVA) Module**: Constant-velocity moving Tumbling E (`10 / 15 / 25 °/s`) to quantify VST motion blur & temporal denoising (TNR) smearing (`Δ_motion = DVA − Static VA`).
-> - **Automated Analysis & Editorial Visualizations**: `python Web-Benchmark-Lab/analyze.py` overlays your measurements against the upstream 24-subject ISMAR 2026 baseline (`Dataset/summary.csv`), producing 300 DPI split comparison charts and a 3× Retina mobile editorial summary poster.
+> - **Automated Analysis & Editorial Visualizations**: `python Web-Benchmark-Lab/analyze.py` overlays your measurements against the upstream 24-subject ISMAR 2026 baseline (`Dataset/summary.csv`), producing 300 DPI split comparison charts and exact 9:16 3× Retina mobile editorial slides (`p1` / `p2`).
 > - **Anonymized Cross-Device Sample Dataset**: Includes an anonymized single-user repeated-measures comparison of **Pico Space Pro**, **Apple Vision Pro**, **Meta Quest 3**, and **naked eyes** (`Web-Benchmark-Lab/results/benchmark_report.md`).
 >
 > Quick start & SOP: see [`Web-Benchmark-Lab/EXPERIMENT_SOP.md`](Web-Benchmark-Lab/EXPERIMENT_SOP.md).

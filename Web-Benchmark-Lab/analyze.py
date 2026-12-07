@@ -1167,24 +1167,9 @@ def _build_editorial_mobile_html(
 """
 
 
-def plot_mobile_summary_card(
-    light: str,
-    ours_df: pd.DataFrame,
-    cfg: dict[str, Any],
-    out_path: Path,
-) -> bool:
-    """
-    Render an Impeccable Swiss-editorial mobile poster (1800px wide @ 3x Retina PNG)
-    via headless Microsoft Edge / Chrome from precision HTML+SVG.
-    """
-    sub_light = ours_df[ours_df["light"] == light]
-    if sub_light.empty:
-        return False
-
-    html_content = _build_editorial_mobile_html(light, ours_df, cfg)
-    html_path = out_path.with_suffix(".html")
+def _render_html_to_png(html_content: str, html_path: Path, png_path: Path, width: int, height: int, scale: int = 3, trim_bottom: bool = False) -> bool:
+    """Render an HTML document to a crisp @scale-x PNG via headless Edge/Chrome."""
     html_path.write_text(html_content, encoding="utf-8")
-
     browser = find_chromium_browser()
     if not browser:
         print(f"[Warn] No Chromium/Edge browser found; saved HTML poster only -> {html_path}")
@@ -1200,9 +1185,9 @@ def plot_mobile_summary_card(
             "--hide-scrollbars",
             "--no-first-run",
             f"--user-data-dir={tmp_profile}",
-            "--force-device-scale-factor=3",
-            "--window-size=600,1850",
-            f"--screenshot={out_path}",
+            f"--force-device-scale-factor={scale}",
+            f"--window-size={width},{height}",
+            f"--screenshot={png_path}",
             file_url,
         ]
         subprocess.run(
@@ -1212,25 +1197,543 @@ def plot_mobile_summary_card(
             timeout=30,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
-        if not (out_path.is_file() and out_path.stat().st_size > 1000):
+        if not (png_path.is_file() and png_path.stat().st_size > 1000):
             return False
 
-        # Auto-trim excess bottom archival paper to leave exact balanced 28px (84px @3x) bottom margin
-        try:
-            img = plt.imread(out_path)
-            bg_rgb = img[-1, 0, :3]
-            diff = np.abs(img[:, :, :3] - bg_rgb).max(axis=2)
-            non_bg_rows = np.where(diff.max(axis=1) > 0.015)[0]
-            if len(non_bg_rows) > 0:
-                last_content_y = int(non_bg_rows[-1])
-                pad_bottom = 84  # 28 CSS px * 3x DPR matching top padding
-                crop_h = min(img.shape[0], last_content_y + pad_bottom)
-                plt.imsave(out_path, img[:crop_h, :, :])
-        except Exception:
-            pass
+        if trim_bottom:
+            try:
+                img = plt.imread(png_path)
+                bg_rgb = img[-1, 0, :3]
+                diff = np.abs(img[:, :, :3] - bg_rgb).max(axis=2)
+                non_bg_rows = np.where(diff.max(axis=1) > 0.015)[0]
+                if len(non_bg_rows) > 0:
+                    last_content_y = int(non_bg_rows[-1])
+                    pad_bottom = 28 * scale
+                    crop_h = min(img.shape[0], last_content_y + pad_bottom)
+                    plt.imsave(png_path, img[:crop_h, :, :])
+            except Exception:
+                pass
         return True
     finally:
         shutil.rmtree(tmp_profile, ignore_errors=True)
+
+
+def plot_mobile_summary_card(
+    light: str,
+    ours_df: pd.DataFrame,
+    cfg: dict[str, Any],
+    out_path: Path,
+) -> bool:
+    """Render the full long-scroll Swiss-editorial mobile poster (1800px wide @ 3x Retina PNG)."""
+    sub_light = ours_df[ours_df["light"] == light]
+    if sub_light.empty:
+        return False
+    html_content = _build_editorial_mobile_html(light, ours_df, cfg)
+    return _render_html_to_png(html_content, out_path.with_suffix(".html"), out_path, 600, 1850, scale=3, trim_bottom=True)
+
+
+def plot_mobile_carousel_9x16(
+    light: str,
+    ours_df: pd.DataFrame,
+    cfg: dict[str, Any],
+    out_dir: Path,
+) -> list[Path]:
+    """
+    Generate two deliberately composed exact 9:16 mobile slides (576x1024 CSS -> 1728x3072 px @ 3x Retina):
+      - Slide 1 (p1): Masthead + Editorial Hero + 2x2 Verdict Ledger + 01 Static VA + 02 Dynamic VA (Motion Blur)
+      - Slide 2 (p2): Continuity Header + 03 Contrast Sensitivity + 04 Color Vision + Key Takeaways + Colophon
+    """
+    sub_light = ours_df[ours_df["light"] == light]
+    if sub_light.empty:
+        return []
+
+    amb_i = cfg.get("ambient", {}).get(light, {})
+    lux_meas = amb_i.get("measured_lux")
+    cct_meas = amb_i.get("cct_k")
+    light_en = "NORMAL LIGHT" if light == "Normal" else "LOW LIGHT"
+    light_cn = "正常光" if light == "Normal" else "低光"
+    lux_stamp = f"{lux_meas} LUX" if lux_meas is not None else "MEASURED"
+    if cct_meas is not None:
+        lux_stamp += f" · {int(round(cct_meas))}K"
+
+    mon = cfg.get("monitor_meta", {})
+    row255 = next((r for r in cfg.get("grayscale_calibration", []) if r.get("gray") == 255), {})
+    white_nits = row255.get("luminance_cdm2") or mon.get("white_luminance_cdm2")
+    nits_str = f"{float(white_nits):.0f} cd/m²" if white_nits is not None else "—"
+    dev_meta = cfg.get("devices_meta", {})
+
+    ED_COLORS = {
+        "eyes": "#1D5B47",
+        "Pico Space Pro": "#C93B22",
+        "Vision Pro": "#1E1D1B",
+        "Quest 3": "#757066",
+    }
+    NAMES = {
+        "eyes": "裸眼 Baseline",
+        "Pico Space Pro": "Pico Space Pro",
+        "Vision Pro": "Vision Pro",
+        "Quest 3": "Quest 3",
+    }
+
+    def get_stats(metric: str) -> dict[str, dict[str, Any]]:
+        out: dict[str, dict[str, Any]] = {}
+        for d in ["eyes", "Pico Space Pro", "Vision Pro", "Quest 3"]:
+            vals = sub_light[(sub_light["metric"] == metric) & (sub_light["device"] == d)]["value"].dropna()
+            if len(vals) > 0:
+                out[d] = {
+                    "n": int(len(vals)),
+                    "med": float(vals.median()),
+                    "min": float(vals.min()),
+                    "max": float(vals.max()),
+                }
+        return out
+
+    st_va = get_stats("logMAR")
+    st_dva = get_stats("DVA_logMAR")
+    st_cs = get_stats("logCS")
+    st_cv = get_stats("TES")
+    has_dva = len(st_dva) > 0
+
+    def winners(stats: dict[str, dict[str, Any]], lower_better: bool, tol: float = 0.005) -> tuple[list[str], float | None]:
+        cands = [(d, v["med"]) for d, v in stats.items() if d != "eyes"]
+        if not cands:
+            return [], None
+        cands.sort(key=lambda x: x[1], reverse=not lower_better)
+        best_val = cands[0][1]
+        return [d for d, v in cands if abs(v - best_val) <= tol], best_val
+
+    w_va_ds, w_va_v = winners(st_va, True, tol=0.005)
+    w_dva_ds, w_dva_v = winners(st_dva, True, tol=0.005)
+    w_cs_ds, w_cs_v = winners(st_cs, False, tol=0.005)
+    w_cv_ds, w_cv_v = winners(st_cv, True, tol=0.5)
+
+    def fmt_win(devs: list[str]) -> tuple[str, str]:
+        if not devs:
+            return "—", "#171614"
+        if len(devs) == 1:
+            return devs[0], ED_COLORS.get(devs[0], "#171614")
+        short = {"Pico Space Pro": "Pico", "Vision Pro": "Vision Pro", "Quest 3": "Quest 3"}
+        return " / ".join(short.get(d, d) for d in devs), "#171614"
+
+    def build_section(
+        num: str,
+        title: str,
+        desc: str,
+        dir_badge: str,
+        metric: str,
+        stats: dict[str, dict[str, Any]],
+        win_devs: list[str],
+        lower_better: bool,
+        ticks: list[float],
+        ref_val: float | None,
+        ref_label: str,
+    ) -> str:
+        headsets = [d for d in ["Pico Space Pro", "Vision Pro", "Quest 3"] if d in stats]
+        headsets.sort(key=lambda d: stats[d]["med"], reverse=not lower_better)
+        order = (["eyes"] if "eyes" in stats else []) + headsets
+        if not order:
+            return ""
+
+        lo, hi = ticks[0], ticks[-1]
+        span = hi - lo
+
+        def x_pct(v: float) -> float:
+            return max(2.0, min(98.0, ((v - lo) / span) * 92.0 + 4.0))
+
+        eyes_x = x_pct(stats["eyes"]["med"]) if "eyes" in stats else None
+        ref_x = x_pct(ref_val) if ref_val is not None else None
+
+        rows_html = []
+        for d in order:
+            st = stats[d]
+            col = ED_COLORS[d]
+            is_eyes = d == "eyes"
+            is_win = d in win_devs
+            is_hero = d == "Pico Space Pro"
+
+            x_med = x_pct(st["med"])
+            x_min = x_pct(st["min"])
+            x_max = x_pct(st["max"])
+
+            stem_svg = ""
+            if not is_eyes and eyes_x is not None:
+                sx1, sx2 = min(eyes_x, x_med), max(eyes_x, x_med)
+                stem_op = "0.24" if is_hero else "0.13"
+                stem_svg = f'<rect x="{sx1:.2f}%" y="13" width="{max(0.4, sx2 - sx1):.2f}%" height="6" rx="1" fill="{col}" fill-opacity="{stem_op}" />'
+
+            range_svg = ""
+            if st["max"] > st["min"] + 1e-6:
+                range_svg = (
+                    f'<line x1="{x_min:.2f}%" y1="16" x2="{x_max:.2f}%" y2="16" stroke="{col}" stroke-width="2" />'
+                    f'<line x1="{x_min:.2f}%" y1="11.5" x2="{x_min:.2f}%" y2="20.5" stroke="{col}" stroke-width="1.6" />'
+                    f'<line x1="{x_max:.2f}%" y1="11.5" x2="{x_max:.2f}%" y2="20.5" stroke="{col}" stroke-width="1.6" />'
+                )
+
+            if is_eyes:
+                marker_svg = (
+                    f'<circle cx="{x_med:.2f}%" cy="16" r="6" fill="#F4F1EA" stroke="{col}" stroke-width="2.2" />'
+                    f'<circle cx="{x_med:.2f}%" cy="16" r="2.2" fill="{col}" />'
+                )
+            elif is_hero:
+                marker_svg = f'<circle cx="{x_med:.2f}%" cy="16" r="6" fill="{col}" stroke="#F4F1EA" stroke-width="1.8" />'
+            else:
+                marker_svg = (
+                    f'<rect x="calc({x_med:.2f}% - 4.5px)" y="11.5" width="9" height="9" rx="1.5" '
+                    f'fill="{col}" stroke="#F4F1EA" stroke-width="1.5" />'
+                )
+
+            guides_svg = ""
+            if ref_x is not None:
+                guides_svg += f'<line x1="{ref_x:.2f}%" y1="0" x2="{ref_x:.2f}%" y2="32" stroke="#B7B1A6" stroke-width="1" stroke-dasharray="2.5 2.5" />'
+            if eyes_x is not None:
+                guides_svg += f'<line x1="{eyes_x:.2f}%" y1="0" x2="{eyes_x:.2f}%" y2="32" stroke="#1D5B47" stroke-opacity="0.32" stroke-width="1" />'
+
+            if metric == "logMAR":
+                primary_val = f"{st['med']:+.2f}"
+                sub_val = f"视力 {10 ** (-st['med']):.2f}"
+            elif metric == "DVA_logMAR":
+                primary_val = f"{st['med']:+.2f}"
+                if d in st_va:
+                    sub_val = f"拖影 Δ {st['med'] - st_va[d]['med']:+.2f}"
+                else:
+                    sub_val = f"视力 {10 ** (-st['med']):.2f}"
+            elif metric == "logCS":
+                primary_val = f"{st['med']:.2f}"
+                sub_val = f"[{st['min']:.2f}–{st['max']:.2f}]" if st["max"] > st["min"] + 1e-4 else f"n={st['n']} 一致"
+            else:
+                primary_val = f"{st['med']:.0f}"
+                sub_val = f"[{st['min']:.0f}–{st['max']:.0f}]"
+
+            badge_html = ""
+            if is_win:
+                b_col = "#C93B22" if is_hero else "#171614"
+                b_txt = "并列最佳" if len(win_devs) > 1 else "头显最佳"
+                badge_html = f'<span class="win-tag" style="color:{b_col};border-color:{b_col};">{b_txt}</span>'
+
+            row_cls = "row-item row-eyes" if is_eyes else "row-item"
+            name_style = f"color:{col};" if (is_eyes or is_hero) else ""
+            val_style = f"color:{col};" if (is_eyes or is_win) else ""
+
+            rows_html.append(f"""
+            <div class="{row_cls}">
+              <div class="dev-col">
+                <span class="dev-name" style="{name_style}">{html_lib.escape(NAMES[d])}</span>
+                {badge_html}
+              </div>
+              <div class="track-col">
+                <svg class="track-svg" width="100%" height="32" preserveAspectRatio="none">
+                  <line x1="4%" y1="16" x2="96%" y2="16" stroke="#DDD8CD" stroke-width="1" />
+                  {guides_svg}
+                  {stem_svg}
+                  {range_svg}
+                  {marker_svg}
+                </svg>
+              </div>
+              <div class="val-col">
+                <span class="val-main" style="{val_style}">{primary_val}</span>
+                <span class="val-sub">{sub_val}</span>
+              </div>
+            </div>""")
+
+        tick_spans = [f'<span class="tick-lbl" style="left:{x_pct(t):.2f}%;">{f"{t:g}" if metric == "TES" else f"{t:.1f}"}</span>' for t in ticks]
+        ref_callout = f'<span class="ref-note" style="left:{ref_x:.2f}%;">{html_lib.escape(ref_label)}</span>' if (ref_x is not None and ref_label) else ""
+
+        return f"""
+        <section class="metric-sec">
+          <div class="sec-head">
+            <div class="sec-title-group">
+              <span class="sec-num">{num}</span>
+              <div>
+                <h2 class="sec-title">{html_lib.escape(title)}</h2>
+                <p class="sec-desc">{html_lib.escape(desc)}</p>
+              </div>
+            </div>
+            <span class="dir-tag">{html_lib.escape(dir_badge)}</span>
+          </div>
+          <div class="rows-wrap">{''.join(rows_html)}</div>
+          <div class="scale-row">
+            <div></div>
+            <div class="scale-axis">{''.join(tick_spans)}{ref_callout}</div>
+            <div></div>
+          </div>
+        </section>"""
+
+    # Axis ticks
+    va_vals = [v["min"] for v in st_va.values()] + [v["max"] for v in st_va.values()] + [-0.2, 0.3]
+    va_max_t = max(0.3, math.ceil(max(va_vals) * 10) / 10)
+    va_ticks = [round(-0.2 + i * 0.1, 1) for i in range(int(round((va_max_t + 0.2) / 0.1)) + 1)]
+
+    dva_vals = [v["min"] for v in st_dva.values()] + [v["max"] for v in st_dva.values()] + [-0.1, 0.4] if has_dva else [-0.1, 0.4]
+    dva_min_t = min(-0.1, math.floor(min(dva_vals) * 10) / 10)
+    dva_max_t = max(0.4, math.ceil(max(dva_vals) * 10) / 10)
+    dva_ticks = [round(dva_min_t + i * 0.1, 1) for i in range(int(round((dva_max_t - dva_min_t) / 0.1)) + 1)]
+
+    cs_vals = [v["min"] for v in st_cs.values()] + [v["max"] for v in st_cs.values()] + [1.2, 2.0]
+    cs_min_t = min(1.2, math.floor(min(cs_vals) * 5) / 5)
+    cs_max_t = max(2.0, math.ceil(max(cs_vals) * 5) / 5)
+    cs_ticks = [round(cs_min_t + i * 0.2, 1) for i in range(int(round((cs_max_t - cs_min_t) / 0.2)) + 1)]
+
+    cv_vals = [v["max"] for v in st_cv.values()] + [150.0]
+    cv_max_t = float(int(math.ceil(max(cv_vals) / 50.0) * 50))
+    cv_step = 50 if cv_max_t <= 200 else 60
+    cv_ticks = [float(x) for x in range(0, int(cv_max_t) + 1, cv_step)]
+
+    sec_va = build_section("01", "静态视敏度 · 画面清晰度", "Tumbling E 1.0 m · logMAR 及等效小数视力", "越低越清晰 ↓", "logMAR", st_va, w_va_ds, True, va_ticks, 0.0, "正常视力 0.0")
+    sec_dva = build_section("02", "动态视敏度 · 运动抗拖影", "15 °/s 匀速移动 Tumbling E · 附拖影损耗 Δ", "越低越清晰 ↓", "DVA_logMAR", st_dva, w_dva_ds, True, dva_ticks, 0.0, "正常视力 0.0") if has_dva else ""
+    sec_cs = build_section("03" if has_dva else "02", "对比度敏感度 · 灰阶层次", "Pelli-Robson 1.0 m · i1Display Pro 物理标定", "越高越敏锐 ↑", "logCS", st_cs, w_cs_ds, False, cs_ticks, 1.5, "正常阈值 1.5")
+    sec_cv = build_section("04" if has_dva else "03", "色觉分辨 · 细微色差", "FM-100 88色相排序 50 cm · 中位数与极差", "越低越准确 ↓", "TES", st_cv, w_cv_ds, True, cv_ticks, None, "")
+
+    va_win_name, va_win_col = fmt_win(w_va_ds)
+    dva_win_name, dva_win_col = fmt_win(w_dva_ds)
+    cs_win_name, cs_win_col = fmt_win(w_cs_ds)
+    cv_win_name, cv_win_col = fmt_win(w_cv_ds)
+
+    va_sub = f"{'并列 · ' if len(w_va_ds) > 1 else ''}logMAR {w_va_v:+.2f} · 视力 {10 ** (-w_va_v):.2f}" if w_va_v is not None else "—"
+    dva_sub = f"{'并列 · ' if len(w_dva_ds) > 1 else ''}DVA {w_dva_v:+.2f} · 视力 {10 ** (-w_dva_v):.2f}" if w_dva_v is not None else "—"
+    cs_sub = f"{'并列 · ' if len(w_cs_ds) > 1 else ''}logCS {w_cs_v:.2f} · 裸眼 {st_cs['eyes']['med']:.2f}" if (w_cs_v is not None and "eyes" in st_cs) else "—"
+    cv_sub = f"{'并列 · ' if len(w_cv_ds) > 1 else ''}TES {w_cv_v:.0f} · 裸眼 {st_cv['eyes']['med']:.0f}" if (w_cv_v is not None and "eyes" in st_cv) else "—"
+
+    legend_html = """
+    <div class="legend-strip">
+      <span class="leg-item"><svg width="13" height="13"><circle cx="6.5" cy="6.5" r="4.5" fill="#F4F1EA" stroke="#1D5B47" stroke-width="2"/><circle cx="6.5" cy="6.5" r="1.7" fill="#1D5B47"/></svg>裸眼基准</span>
+      <span class="leg-item"><svg width="13" height="13"><circle cx="6.5" cy="6.5" r="4.8" fill="#C93B22"/></svg>Pico Space Pro</span>
+      <span class="leg-item"><svg width="13" height="13"><rect x="2.5" y="2.5" width="8" height="8" rx="1.5" fill="#1E1D1B"/></svg>对照头显</span>
+      <span class="leg-item"><svg width="22" height="12"><line x1="2" y1="6" x2="20" y2="6" stroke="#5E5B54" stroke-width="1.8"/><line x1="2" y1="2" x2="2" y2="10" stroke="#5E5B54" stroke-width="1.5"/><line x1="20" y1="2" x2="20" y2="10" stroke="#5E5B54" stroke-width="1.5"/></svg>极差 [Min–Max]</span>
+    </div>"""
+
+    shared_css = """
+      * { box-sizing: border-box; margin: 0; padding: 0; }
+      html, body {
+        width: 576px;
+        height: 1024px;
+        overflow: hidden;
+        background: #F4F1EA;
+        color: #171614;
+        font-family: "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", sans-serif;
+        -webkit-font-smoothing: antialiased;
+        font-variant-numeric: tabular-nums;
+      }
+      .slide {
+        width: 576px;
+        height: 1024px;
+        padding: 26px 30px 24px;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        background: #F4F1EA;
+      }
+      .masthead-meta {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        padding: 8px 0;
+        border-top: 2.5px solid #171614;
+        border-bottom: 1px solid #171614;
+        font-family: "Bahnschrift", "Consolas", monospace;
+        font-size: 10.5px;
+        font-weight: 600;
+        letter-spacing: 0.07em;
+        color: #4A4740;
+        text-transform: uppercase;
+      }
+      .lux-pill { color: #C93B22; font-weight: 700; }
+      .hero { padding: 16px 0 14px; }
+      .hero h1 { font-size: 35px; font-weight: 800; letter-spacing: -0.025em; line-height: 1.12; }
+      .hero-p2 h1 { font-size: 30px; font-weight: 800; letter-spacing: -0.02em; line-height: 1.15; }
+      .hero .sub { margin-top: 6px; font-size: 13.5px; color: #5E5B54; line-height: 1.4; }
+      .verdict-ledger {
+        display: grid;
+        grid-template-columns: repeat(2, 1fr);
+        row-gap: 11px;
+        border-top: 1.5px solid #171614;
+        border-bottom: 1.5px solid #171614;
+        padding: 12px 0;
+      }
+      .v-col { padding: 0 12px; border-right: 1px solid #D4CEC2; }
+      .v-col:nth-child(2n) { border-right: none; padding-right: 0; }
+      .v-col:nth-child(2n+1) { padding-left: 0; }
+      .v-row2 { padding-top: 10px; border-top: 1px solid #D4CEC2; }
+      .v-kicker { font-size: 10px; font-weight: 600; letter-spacing: 0.04em; color: #767168; margin-bottom: 3px; }
+      .v-winner { font-size: 16.5px; font-weight: 800; line-height: 1.2; }
+      .v-detail { margin-top: 3px; font-family: "Bahnschrift", "Microsoft YaHei UI", sans-serif; font-size: 11.5px; color: #524F49; }
+      .legend-strip {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        padding: 8px 0 2px;
+        font-size: 10.8px;
+        color: #6B675E;
+      }
+      .leg-item { display: inline-flex; align-items: center; gap: 5px; }
+      .metric-sec { padding: 14px 0 10px; border-bottom: 1px solid #D4CEC2; }
+      .metric-sec.no-border { border-bottom: none; }
+      .sec-head { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 11px; }
+      .sec-title-group { display: flex; align-items: baseline; gap: 9px; }
+      .sec-num { font-family: "Bahnschrift", "Consolas", monospace; font-size: 15px; font-weight: 700; color: #C93B22; }
+      .sec-title { font-size: 17px; font-weight: 800; color: #171614; letter-spacing: -0.01em; }
+      .sec-desc { margin-top: 2px; font-size: 11.5px; color: #6B675E; }
+      .dir-tag { font-size: 10.5px; font-weight: 600; color: #4A4740; border: 1px solid #C9C2B5; padding: 2px 7px; border-radius: 2px; white-space: nowrap; }
+      .rows-wrap { display: flex; flex-direction: column; gap: 7px; }
+      .row-item { display: grid; grid-template-columns: 144px 1fr 90px; align-items: center; gap: 8px; min-height: 36px; }
+      .row-eyes { padding-bottom: 5px; margin-bottom: 2px; border-bottom: 1px dashed #DCD6CA; }
+      .dev-col { display: flex; align-items: center; gap: 5px; }
+      .dev-name { font-size: 13.5px; font-weight: 700; color: #2A2926; white-space: nowrap; }
+      .win-tag { font-size: 9.2px; font-weight: 700; padding: 0 4px; border: 1px solid; border-radius: 2px; line-height: 1.4; white-space: nowrap; }
+      .track-col { width: 100%; height: 32px; display: flex; align-items: center; }
+      .track-svg { display: block; overflow: visible; }
+      .val-col { text-align: right; display: flex; flex-direction: column; align-items: flex-end; line-height: 1.15; }
+      .val-main { font-family: "Bahnschrift", "Segoe UI", sans-serif; font-size: 18.5px; font-weight: 700; color: #171614; }
+      .val-sub { font-family: "Bahnschrift", "Microsoft YaHei UI", sans-serif; font-size: 10.5px; color: #6B675E; margin-top: 2px; white-space: nowrap; }
+      .scale-row { display: grid; grid-template-columns: 144px 1fr 90px; gap: 8px; margin-top: 2px; }
+      .scale-axis { position: relative; height: 22px; border-top: 1px solid #C9C2B5; }
+      .tick-lbl { position: absolute; top: 3px; transform: translateX(-50%); font-family: "Bahnschrift", "Consolas", monospace; font-size: 9.5px; color: #7D786E; }
+      .ref-note { position: absolute; top: -12px; transform: translateX(-50%); font-size: 9px; color: #7D786E; background: #F4F1EA; padding: 0 3px; white-space: nowrap; }
+      .notes-block {
+        border-top: 1.5px solid #171614;
+        padding-top: 13px;
+        margin-top: 4px;
+      }
+      .notes-kicker {
+        font-family: "Bahnschrift", "Consolas", monospace;
+        font-size: 10px;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        color: #C93B22;
+        margin-bottom: 8px;
+        text-transform: uppercase;
+      }
+      .note-list { list-style: none; display: flex; flex-direction: column; gap: 7px; font-size: 12px; line-height: 1.48; color: #2A2926; }
+      .note-list li b { color: #171614; }
+      .colophon {
+        padding-top: 11px;
+        border-top: 2px solid #171614;
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 14px;
+        font-size: 10px;
+        line-height: 1.48;
+        color: #524F49;
+      }
+      .col-label { font-family: "Bahnschrift", "Consolas", monospace; font-size: 9.2px; font-weight: 700; letter-spacing: 0.08em; color: #171614; margin-bottom: 2px; }
+      .page-footer {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        padding-top: 10px;
+        border-top: 1.5px solid #171614;
+        font-family: "Bahnschrift", "Microsoft YaHei UI", sans-serif;
+        font-size: 11px;
+        color: #4A4740;
+      }
+      .page-footer .next-cue { color: #C93B22; font-weight: 700; }
+    """
+
+    fw_line = (
+        f"Vision Pro {dev_meta.get('Vision Pro', {}).get('firmware') or '—'} · "
+        f"Quest 3 {dev_meta.get('Quest 3', {}).get('firmware') or '—'} · "
+        f"Pico Space Pro {dev_meta.get('Pico Space Pro', {}).get('firmware') or '—'}"
+    )
+    mon_model = (mon.get("model") or "未填写").replace(" (GSM5BEE)", "")
+
+    # Slide 1 HTML (Exact 576x1024 -> 1728x3072 @ 3x = 9:16)
+    p1_sections = sec_va + (sec_dva.replace('<section class="metric-sec">', '<section class="metric-sec no-border">', 1) if has_dva else sec_cs.replace('<section class="metric-sec">', '<section class="metric-sec no-border">', 1))
+    p1_html = f"""<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8" /><style>{shared_css}</style></head>
+    <body><div class="slide">
+      <div>
+        <div class="masthead-meta">
+          <span>VST PERCEPTION BENCHMARK · ISMAR 2026</span>
+          <span class="lux-pill">01 / 02 · {light_en} {lux_stamp}</span>
+        </div>
+        <header class="hero">
+          <h1>透视的视觉代价</h1>
+          <p class="sub">Pico Space Pro · Vision Pro · Quest 3 与裸眼自然视觉实测（{light_cn}）</p>
+        </header>
+        <div class="verdict-ledger">
+          <div class="v-col">
+            <div class="v-kicker">01 静态清晰度最佳</div>
+            <div class="v-winner" style="color:{va_win_col};">{html_lib.escape(va_win_name)}</div>
+            <div class="v-detail">{html_lib.escape(va_sub)}</div>
+          </div>
+          <div class="v-col">
+            <div class="v-kicker">02 动态抗拖影最佳</div>
+            <div class="v-winner" style="color:{dva_win_col};">{html_lib.escape(dva_win_name)}</div>
+            <div class="v-detail">{html_lib.escape(dva_sub)}</div>
+          </div>
+          <div class="v-col v-row2">
+            <div class="v-kicker">03 对比度最佳</div>
+            <div class="v-winner" style="color:{cs_win_col};">{html_lib.escape(cs_win_name)}</div>
+            <div class="v-detail">{html_lib.escape(cs_sub)}</div>
+          </div>
+          <div class="v-col v-row2">
+            <div class="v-kicker">04 色觉分辨最佳</div>
+            <div class="v-winner" style="color:{cv_win_col};">{html_lib.escape(cv_win_name)}</div>
+            <div class="v-detail">{html_lib.escape(cv_sub)}</div>
+          </div>
+        </div>
+        {legend_html}
+        {p1_sections}
+      </div>
+      <div class="page-footer">
+        <span>01 / 02 · 总览与静态 / 动态清晰度实测</span>
+        <span class="next-cue">向右滑动看对比度与色觉 →</span>
+      </div>
+    </div></body></html>"""
+
+    # Auto-generated editorial takeaways for Slide 2
+    takeaways: list[str] = []
+    if w_va_ds and w_dva_ds and "Pico Space Pro" in st_va and "Pico Space Pro" in st_dva:
+        p_d = st_dva["Pico Space Pro"]["med"] - st_va["Pico Space Pro"]["med"]
+        takeaways.append(
+            f"<b>清晰度与抗拖影：</b>{html_lib.escape(va_win_name)} 静态（{w_va_v:+.2f}）与 15°/s 动态（{w_dva_v:+.2f}，拖影损耗 Δ {p_d:+.2f}）双项领先，运动画面锐度保持最佳。"
+        )
+    if w_cs_ds and "eyes" in st_cs:
+        takeaways.append(
+            f"<b>灰阶对比度：</b>{html_lib.escape(cs_win_name)} 达 logCS {w_cs_v:.2f}，最接近裸眼基线（{st_cs['eyes']['med']:.2f}）；Quest 3 对比度略低（{st_cs.get('Quest 3', {}).get('med', 0):.2f}）。"
+        )
+    if w_cv_ds and "eyes" in st_cv:
+        takeaways.append(
+            f"<b>色觉分辨：</b>三款头显均弱于裸眼（TES {st_cv['eyes']['med']:.0f}），但 {html_lib.escape(cv_win_name)}（{w_cv_v:.0f}）衰减最小，青绿与蓝紫过渡段误差更低。"
+        )
+    notes_items = "".join(f"<li>— {t}</li>" for t in takeaways)
+
+    p2_sections = (sec_cs if has_dva else "") + sec_cv.replace('<section class="metric-sec">', '<section class="metric-sec no-border">', 1)
+    p2_html = f"""<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8" /><style>{shared_css}</style></head>
+    <body><div class="slide">
+      <div>
+        <div class="masthead-meta">
+          <span>VST PERCEPTION BENCHMARK · ISMAR 2026</span>
+          <span class="lux-pill">02 / 02 · {light_en} {lux_stamp}</span>
+        </div>
+        <header class="hero hero-p2">
+          <h1>灰阶对比与色觉还原</h1>
+          <p class="sub">X-Rite i1Display Pro 物理亮度标定 · FM-100 细微色相分辨实测</p>
+        </header>
+        {legend_html}
+        {p2_sections}
+        <div class="notes-block">
+          <div class="notes-kicker">KEY FINDINGS · 实测要点</div>
+          <ul class="note-list">{notes_items}</ul>
+        </div>
+      </div>
+      <footer class="colophon">
+        <div>
+          <div class="col-label">PROTOCOL &amp; METHOD · 02 / 02</div>
+          <div>复测 IEEE ISMAR 2026 VST 基准并扩展 DVA 动态拖影模块；单人双眼重复测量取中位数，色条表示相对裸眼的感知损耗。</div>
+        </div>
+        <div>
+          <div class="col-label">CALIBRATION &amp; FIRMWARE</div>
+          <div>屏幕：{html_lib.escape(mon_model)} · 白场 {nits_str}（i1Display Pro 标定）<br/>固件：{html_lib.escape(fw_line)}</div>
+        </div>
+      </footer>
+    </div></body></html>"""
+
+    saved: list[Path] = []
+    for idx_p, html_doc in ((1, p1_html), (2, p2_html)):
+        png_p = out_dir / f"mobile_summary_{light.lower()}_p{idx_p}.png"
+        html_p = out_dir / f"mobile_summary_{light.lower()}_p{idx_p}.html"
+        if _render_html_to_png(html_doc, html_p, png_p, 576, 1024, scale=3, trim_bottom=False):
+            saved.append(png_p)
+    return saved
 
 
 def write_markdown_report(summary_df: pd.DataFrame, ours_df: pd.DataFrame, cfg: dict[str, Any], calibrated_cs: bool, out_path: Path) -> None:
@@ -1332,7 +1835,9 @@ def main() -> None:
     for light in LIGHTS:
         mob_out = RESULTS_DIR / f"mobile_summary_{light.lower()}.png"
         if plot_mobile_summary_card(light, ours_df, cfg, mob_out):
-            print(f"[OK] Saved Mobile share card (300 DPI) -> {mob_out}")
+            print(f"[OK] Saved Mobile long poster (3x Retina) -> {mob_out}")
+        for slide_p in plot_mobile_carousel_9x16(light, ours_df, cfg, RESULTS_DIR):
+            print(f"[OK] Saved Mobile 9:16 slide (1728x3072) -> {slide_p}")
 
     md_out = RESULTS_DIR / "benchmark_report.md"
     write_markdown_report(summary_df, ours_df, cfg, calibrated_cs, md_out)

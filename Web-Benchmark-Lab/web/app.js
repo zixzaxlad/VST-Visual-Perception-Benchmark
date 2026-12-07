@@ -1,9 +1,29 @@
 (() => {
   "use strict";
 
-  const DEVICES = ["eyes", "Vision Pro", "Quest 3", "Pico Space Pro"];
+  const DEFAULT_DEVICES = ["eyes", "Vision Pro", "Quest 3", "Pico Space Pro"];
+  let DEVICES = DEFAULT_DEVICES.slice();
   const LIGHTS = ["Normal", "Low"];
   const TARGETS = { VA: 3, DVA: 3, CS: 3, CV: 2 };
+  const DEFAULT_GRAY_LEVELS = [255, 254, 253, 252, 250, 248, 245, 240, 230, 220, 200, 170, 128, 64, 32, 0];
+  const LS_CFG_KEY = "vst_lab_config_v1";
+  const LS_REC_KEY = "vst_lab_recordings_v1";
+
+  // Embedded IEEE ISMAR 2026 baseline medians (N=12 per light group) for offline/GitHub Pages comparison
+  const ISMAR_BASELINES = {
+    Normal: {
+      logMAR: { eyes: -0.149, "Vision Pro": 0.301, "Quest 3": 0.341, "Quest Pro": 0.840 },
+      logCS: { eyes: 1.877, "Vision Pro": 1.333, "Quest 3": 1.334, "Quest Pro": 0.092 },
+      TES: { eyes: 13, "Vision Pro": 24, "Quest 3": 30, "Quest Pro": 62 },
+    },
+    Low: {
+      logMAR: { eyes: -0.154, "Vision Pro": 0.444, "Quest 3": 0.614, "Quest Pro": 1.184 },
+      logCS: { eyes: 1.800, "Vision Pro": 1.605, "Quest 3": 0.148, "Quest Pro": 0.0 },
+      TES: { eyes: 8, "Vision Pro": 21, "Quest 3": 19, "Quest Pro": 64 },
+    },
+  };
+
+  let isStaticMode = false;
   let lastSummaryData = null;
 
   let appConfig = null;
@@ -27,18 +47,294 @@
     return `${d.getFullYear()}_${pad(d.getMonth() + 1)}_${pad(d.getDate())}_${pad(d.getHours())}_${pad(d.getMinutes())}_${pad(d.getSeconds())}_${pad(d.getMilliseconds(), 3)}000`;
   }
 
+  function safeFilePart(s) {
+    return String(s || "").trim().replace(/[^A-Za-z0-9_\-\u4e00-\u9fff]+/g, "_");
+  }
+
+  function downloadTextFile(filename, content, mime = "text/csv;charset=utf-8") {
+    const blob = new Blob(["\uFEFF" + content], { type: mime });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => {
+      URL.revokeObjectURL(a.href);
+      a.remove();
+    }, 300);
+  }
+
+  function makeDefaultConfig() {
+    return {
+      participant_id: "1",
+      eye_distance_m: 1.0,
+      va_calibrated_e_height_cm: 2.4,
+      va_calibrated_e_px: 91.0,
+      cs_letter_height_cm: 4.9,
+      spotread_path: "",
+      display_mode_flag: "l",
+      custom_devices: [],
+      ambient: {
+        Normal: { target_lux: 572.0, measured_lux: null, cct_k: null, timestamp: null },
+        Low: { target_lux: 117.0, measured_lux: null, cct_k: null, timestamp: null },
+      },
+      devices_meta: {
+        eyes: { notes: "Naked eyes (BCVA)" },
+        "Vision Pro": { firmware: "", notes: "" },
+        "Quest 3": { firmware: "", notes: "" },
+        "Pico Space Pro": { firmware: "", notes: "" },
+      },
+      monitor_meta: {
+        model: "",
+        icc_profile: "",
+        brightness_setting: "100%",
+        white_luminance_cdm2: null,
+      },
+      grayscale_calibration: DEFAULT_GRAY_LEVELS.map((g) => ({
+        gray: g,
+        virtual_contrast: Number((1.0 - g / 255.0).toFixed(6)),
+        luminance_cdm2: null,
+        cct_k: null,
+      })),
+    };
+  }
+
+  function lsLoadConfig() {
+    try {
+      const raw = localStorage.getItem(LS_CFG_KEY);
+      if (raw) {
+        return { ...makeDefaultConfig(), ...JSON.parse(raw) };
+      }
+    } catch (_) {}
+    const def = makeDefaultConfig();
+    try { localStorage.setItem(LS_CFG_KEY, JSON.stringify(def)); } catch (_) {}
+    return def;
+  }
+
+  function lsSaveConfig(patch) {
+    const merged = { ...lsLoadConfig(), ...patch };
+    try { localStorage.setItem(LS_CFG_KEY, JSON.stringify(merged)); } catch (_) {}
+    return merged;
+  }
+
+  function lsLoadRecordings() {
+    try {
+      const raw = localStorage.getItem(LS_REC_KEY);
+      return raw ? JSON.parse(raw) : [];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  function lsSaveRecordings(list) {
+    try { localStorage.setItem(LS_REC_KEY, JSON.stringify(list)); } catch (_) {}
+  }
+
+  function buildCsvFromPayload(payload, cfg) {
+    const pid = String(payload.participant_id || cfg.participant_id || "1");
+    const dev = String(payload.device || "eyes");
+    const light = String(payload.light || "Normal");
+    const ts = nowTimestamp24h();
+    const ambInfo = cfg?.ambient?.[light] || {};
+    const ambLux = ambInfo.measured_lux != null ? Number(ambInfo.measured_lux).toFixed(1) : "";
+    const ambCct = ambInfo.cct_k != null ? Number(ambInfo.cct_k).toFixed(1) : "";
+    const dSafe = safeFilePart(dev);
+    const lSafe = safeFilePart(light);
+
+    if (payload.test_type === "VA" || payload.test_type === "DVA") {
+      const isDva = payload.test_type === "DVA";
+      const spd = Number(payload.speed_deg_s || 15);
+      const fname = isDva
+        ? `DVA_ID_${pid}_Device_${dSafe}_Light_${lSafe}_Speed_${spd}dps_Trail_Both_${ts}.csv`
+        : `VA_ID_${pid}_Device_${dSafe}_Light_${lSafe}_Trail_Both_${ts}.csv`;
+      const header = isDva
+        ? ["Timestamp", "ID", "Device", "Light", "Ambient_Lux", "Ambient_CCT", "Speed_deg_s", "trail", "time interval", "scale", "currentMinScale", "currentMaxScale", "Width", "Height", "Correct Button", "Pressed Button", "Is Correct", "VA", "logMAR"]
+        : ["Timestamp", "ID", "Device", "Light", "Ambient_Lux", "Ambient_CCT", "trail", "time interval", "scale", "currentMinScale", "currentMaxScale", "Width", "Height", "Correct Button", "Pressed Button", "Is Correct", "VA", "logMAR"];
+      const lines = [header.join(",")];
+      for (const r of payload.trials || []) {
+        const cols = [
+          r.timestamp || ts, pid, dev, light, ambLux, ambCct,
+          ...(isDva ? [spd.toFixed(2)] : []),
+          "Both", Number(r.interval || 0).toFixed(4),
+          Number(r.scale || 0).toFixed(6), Number(r.minScale || 0).toFixed(6), Number(r.maxScale || 0).toFixed(6),
+          Number(r.widthPx || 0).toFixed(2), Number(r.heightPx || 0).toFixed(2),
+          r.correctButton || "", r.pressedButton || "", Boolean(r.isCorrect),
+          Number(r.va || 0).toFixed(6), Number(r.logMAR || 0).toFixed(6),
+        ];
+        lines.push(cols.join(","));
+      }
+      const lm = Number(payload.final_logmar || 0);
+      return {
+        fname,
+        csv: lines.join("\n") + "\n",
+        value: lm,
+        label: isDva ? `DVA ${lm.toFixed(3)} @${spd}°/s` : `logMAR ${lm.toFixed(3)}`,
+        summary: { va: Number(payload.final_va || 0), logMAR: lm, ...(isDva ? { speed_deg_s: spd } : {}) },
+      };
+    }
+
+    if (payload.test_type === "CS") {
+      const fname = `VCS_ID_${pid}_Device_${dSafe}_Light_${lSafe}_Trail_Both_${ts}.csv`;
+      const header = ["Timestamp", "ID", "Device", "Light", "Ambient_Lux", "Ambient_CCT", "trail", "time interval", "Virtual contrast", "currentMinContrast", "currentMaxContrast", "Correct letter", "Pressed letter", "Is Correct", "Virtual contrast sensitivity", "Weber contrast", "logCS"];
+      const lines = [header.join(",")];
+      for (const r of payload.trials || []) {
+        const vc = Number(r.virtualContrast ?? 1);
+        const vcs = vc > 1e-9 ? 1 / vc : 0;
+        const { weber, logCS } = interpolateWeberLogCS(vc, cfg.grayscale_calibration);
+        lines.push([
+          r.timestamp || ts, pid, dev, light, ambLux, ambCct, "Both",
+          Number(r.interval || 0).toFixed(4), vc.toFixed(6),
+          Number(r.minContrast || 0).toFixed(6), Number(r.maxContrast || 1).toFixed(6),
+          r.correctLetters || "", r.pressedLetters || "", Boolean(r.isCorrect),
+          vcs.toFixed(6), weber == null ? "" : weber.toFixed(6), logCS == null ? "" : logCS.toFixed(6),
+        ].join(","));
+      }
+      const fvc = Number(payload.final_virtual_contrast ?? 1);
+      const floored = Boolean(payload.floored);
+      const cal = floored ? { weber: 1.0, logCS: 0.0 } : interpolateWeberLogCS(fvc, cfg.grayscale_calibration);
+      const val = cal.logCS != null ? cal.logCS : (fvc > 1e-9 ? Math.log10(1 / fvc) : 0);
+      return {
+        fname,
+        csv: lines.join("\n") + "\n",
+        value: val,
+        label: cal.logCS != null ? `logCS ${cal.logCS.toFixed(3)}` : `virt logCS ${val.toFixed(3)} (未标定)`,
+        summary: { virtual_contrast: fvc, weber_contrast: cal.weber, logCS: cal.logCS, floored },
+      };
+    }
+
+    // CV
+    const fname = `VC_ID_${pid}_Device_${dSafe}_Light_${lSafe}_Trail_Both_${ts}.csv`;
+    const rowsArr = payload.rows || [[], [], [], []];
+    const rowErr = payload.row_errors || [0, 0, 0, 0];
+    const tes = Number(payload.errorScore || 0);
+    const tTime = Number(payload.test_time || 0);
+    const header = ["id", "currentDevice", "Light", "Ambient_Lux", "Ambient_CCT", "currentTrail", "row1", "row2", "row3", "row4", "errorScore", "row1_err", "row2_err", "row3_err", "row4_err", "test_time"];
+    const line = [pid, dev, light, ambLux, ambCct, "Both", ...rowsArr.map((r) => r.join(";")), tes, ...rowErr, tTime.toFixed(3)];
+    return {
+      fname,
+      csv: header.join(",") + "\n" + line.join(",") + "\n",
+      value: tes,
+      label: `TES ${Math.round(tes)}`,
+      summary: { errorScore: tes, row_errors: rowErr, test_time: tTime },
+    };
+  }
+
+  function buildStaticSummary(cfg) {
+    const list = lsLoadRecordings();
+    const counts = {};
+    for (const light of LIGHTS) {
+      counts[light] = {};
+      for (const dev of DEVICES) {
+        counts[light][dev] = { VA: [], DVA: [], CS: [], CV: [] };
+      }
+    }
+    const recent = list.map((item) => {
+      // Re-evaluate CS logCS live if grayscale calibration was updated later
+      let val = item.value;
+      let label = item.label;
+      if (item.type === "CS" && item.final_virtual_contrast != null) {
+        const cal = item.floored ? { logCS: 0.0 } : interpolateWeberLogCS(item.final_virtual_contrast, cfg.grayscale_calibration);
+        if (cal.logCS != null) {
+          val = cal.logCS;
+          label = `logCS ${cal.logCS.toFixed(3)}`;
+        }
+      }
+      const entry = { ...item, value: val, label };
+      if (counts[item.light]) {
+        if (!counts[item.light][item.device]) {
+          counts[item.light][item.device] = { VA: [], DVA: [], CS: [], CV: [] };
+        }
+        counts[item.light][item.device][item.type].push(entry);
+      }
+      return entry;
+    });
+    return { ok: true, counts, recent: recent.slice(0, 50), total_files: recent.length };
+  }
+
+  async function detectRuntimeMode() {
+    try {
+      const r = await fetch("/api/meter/status", { cache: "no-store" });
+      const ct = r.headers.get("content-type") || "";
+      if (r.ok && ct.includes("application/json")) {
+        const j = await r.json();
+        if (j && j.ok === true) {
+          isStaticMode = false;
+          return;
+        }
+      }
+    } catch (_) {}
+    isStaticMode = true;
+  }
+
   async function apiGet(url) {
-    const r = await fetch(url, { cache: "no-store" });
-    return r.json();
+    if (!isStaticMode) {
+      const r = await fetch(url, { cache: "no-store" });
+      return r.json();
+    }
+    const path = url.split("?")[0];
+    if (path === "/api/config") return { ok: true, config: lsLoadConfig() };
+    if (path === "/api/colors") {
+      const r = await fetch("./colors.json", { cache: "no-store" });
+      return { ok: true, colors: await r.json() };
+    }
+    if (path === "/api/meter/status") return { ok: true, available: false, static_mode: true, spotread_path: "" };
+    if (path === "/api/displays") {
+      const w = Math.round(window.screen.width * (window.devicePixelRatio || 1));
+      const h = Math.round(window.screen.height * (window.devicePixelRatio || 1));
+      return { ok: true, displays: [], current: { label: `浏览器屏幕 (${w}×${h})`, width_cm: null, height_cm: null } };
+    }
+    if (path === "/api/recordings/summary") return buildStaticSummary(lsLoadConfig());
+    return { ok: false, error: `Static mode unsupported GET: ${path}` };
   }
 
   async function apiPost(url, data) {
-    const r = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(data),
-    });
-    return r.json();
+    if (!isStaticMode) {
+      const r = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(data),
+      });
+      return r.json();
+    }
+    const path = url.split("?")[0];
+    if (path === "/api/config") return { ok: true, config: lsSaveConfig(data) };
+    if (path === "/api/meter/read") {
+      return {
+        ok: false,
+        error: "在线静态网页版无法直接读取本机 USB 校色仪，请手工填入读数；如需自动驱动 i1Display Pro，请克隆仓库运行本地 start_lab.py。",
+      };
+    }
+    if (path === "/api/recordings/save") {
+      const cfg = lsLoadConfig();
+      const built = buildCsvFromPayload(data, cfg);
+      const list = lsLoadRecordings();
+      const d = new Date();
+      const pad = (n) => String(n).padStart(2, "0");
+      const mtime = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+      list.unshift({
+        file: built.fname,
+        type: data.test_type,
+        device: data.device,
+        light: data.light,
+        value: built.value,
+        label: built.label,
+        mtime,
+        csv: built.csv,
+        final_virtual_contrast: data.final_virtual_contrast ?? null,
+        floored: Boolean(data.floored),
+      });
+      lsSaveRecordings(list);
+      return { ok: true, filename: built.fname, summary: built.summary };
+    }
+    if (path === "/api/recordings/delete") {
+      const list = lsLoadRecordings().filter((x) => x.file !== data.filename);
+      lsSaveRecordings(list);
+      return { ok: true, deleted: data.filename };
+    }
+    if (path === "/api/analyze") {
+      return { ok: true, static_mode: true };
+    }
+    return { ok: false, error: `Static mode unsupported POST: ${path}` };
   }
 
   function computeVisualAcuity(pxSize, calibratedPx, calibratedMeters = 0.024, eyeDistM = 1.0) {
@@ -120,7 +416,15 @@
   async function checkMeterStatus() {
     const pill = $("meter-status-pill");
     const res = await apiGet("/api/meter/status");
-    if (res.available) {
+    if (res.static_mode) {
+      pill.className = "pill ok";
+      pill.innerHTML = `<span class="dot"></span>在线静态版 · 浏览器本地存储`;
+      pill.title = "数据自动保存在当前浏览器 localStorage，支持导出 CSV";
+      const recTitle = $("recent-recordings-title");
+      if (recTitle) recTitle.innerHTML = `最近记录（保存在当前浏览器本地，支持一键导出 CSV）`;
+      const ambMsg = $("ambient-meter-msg");
+      if (ambMsg) ambMsg.textContent = "在线静态版请手工填入照度计 / DisplayCAL 读数并保存（本地 Python 版支持 USB 自动读数）";
+    } else if (res.available) {
       pill.className = "pill ok";
       pill.innerHTML = `<span class="dot"></span>Argyll spotread 已就绪`;
       pill.title = res.spotread_path;
@@ -129,6 +433,18 @@
       pill.innerHTML = `<span class="dot"></span>未找到 spotread (可手工填数)`;
     }
     return res;
+  }
+
+  function syncDeviceSelectors() {
+    const customs = Array.isArray(appConfig?.custom_devices) ? appConfig.custom_devices : [];
+    DEVICES = [...DEFAULT_DEVICES, ...customs.filter((d) => d && !DEFAULT_DEVICES.includes(d))];
+    for (const selId of ["va-device", "dva-device", "cs-device", "cv-device"]) {
+      const sel = $(selId);
+      if (!sel) continue;
+      const cur = sel.value;
+      sel.innerHTML = DEVICES.map((d) => `<option value="${d}">${d === "eyes" ? "eyes (裸眼)" : d}</option>`).join("");
+      if (DEVICES.includes(cur)) sel.value = cur;
+    }
   }
 
   // ---------- Light Label Formatting (User-Measured First) ----------
@@ -166,6 +482,7 @@
 
   // ---------- Hub & Progress Matrix ----------
   async function refreshHub() {
+    syncDeviceSelectors();
     syncLightSelectors();
     const summary = await apiGet("/api/recordings/summary");
     const container = $("hub-matrix-container");
@@ -226,10 +543,19 @@
             <td>${r.device}</td>
             <td><code>${r.label}</code></td>
             <td class="muted" style="font-size:11.5px;">${r.file}</td>
-            <td><button class="btn btn-sm btn-danger" data-del-file="${r.file}">删除</button></td>
+            <td style="white-space:nowrap;">
+              ${r.csv ? `<button class="btn btn-sm" data-dl-file="${r.file}">下载 CSV</button> ` : ""}
+              <button class="btn btn-sm btn-danger" data-del-file="${r.file}">删除</button>
+            </td>
           </tr>`
         )
         .join("");
+      tbody.querySelectorAll("[data-dl-file]").forEach((b) => {
+        b.addEventListener("click", () => {
+          const item = summary.recent.find((x) => x.file === b.dataset.dlFile);
+          if (item && item.csv) downloadTextFile(item.file, item.csv);
+        });
+      });
       tbody.querySelectorAll("[data-del-file]").forEach((b) => {
         b.addEventListener("click", async () => {
           const fname = b.dataset.delFile;
@@ -267,6 +593,45 @@
   }
 
   $("btn-refresh-hub").addEventListener("click", refreshHub);
+
+  $("btn-add-device").addEventListener("click", async () => {
+    const inp = $("custom-device-input");
+    const name = inp.value.trim();
+    if (!name) return;
+    if (DEVICES.includes(name)) {
+      showToast(`设备 ${name} 已在列表中`);
+      return;
+    }
+    appConfig.custom_devices = [...(appConfig.custom_devices || []), name];
+    await apiPost("/api/config", { custom_devices: appConfig.custom_devices });
+    inp.value = "";
+    refreshHub();
+    showToast(`已添加自定义设备：${name}`);
+  });
+
+  function buildSummaryCsvText(summary) {
+    const lines = ["Light,Metric,Device,N_runs,Median,Min,Max,ISMAR26_Ref_Median"];
+    const mapType = { VA: "logMAR", DVA: "DVA_logMAR", CS: "logCS", CV: "TES" };
+    for (const light of LIGHTS) {
+      for (const ttype of ["VA", "DVA", "CS", "CV"]) {
+        const mKey = mapType[ttype];
+        for (const dev of DEVICES) {
+          const arr = (summary?.counts?.[light]?.[dev]?.[ttype] || []).map((x) => x.value).filter((v) => !isNaN(v)).sort((a, b) => a - b);
+          if (!arr.length) continue;
+          const mid = arr[Math.floor(arr.length / 2)];
+          const ref = ISMAR_BASELINES[light]?.[mKey]?.[dev];
+          lines.push([light, mKey, dev, arr.length, mid.toFixed(4), arr[0].toFixed(4), arr[arr.length - 1].toFixed(4), ref ?? ""].join(","));
+        }
+      }
+    }
+    return lines.join("\n") + "\n";
+  }
+
+  $("btn-export-summary-csv").addEventListener("click", async () => {
+    const summary = lastSummaryData || (await apiGet("/api/recordings/summary"));
+    downloadTextFile(`vst_benchmark_summary_${nowTimestamp24h().slice(0, 10)}.csv`, buildSummaryCsvText(summary));
+    showToast("已导出汇总 CSV");
+  });
 
   $("btn-save-meta").addEventListener("click", async () => {
     appConfig.devices_meta = appConfig.devices_meta || {};
@@ -325,6 +690,44 @@
   $("btn-run-analyze").addEventListener("click", async () => {
     const out = $("analyze-output");
     out.style.display = "block";
+    if (isStaticMode) {
+      const summary = await apiGet("/api/recordings/summary");
+      const mapType = { VA: "logMAR ↓", DVA: "DVA 拖影 ↓", CS: "logCS ↑", CV: "TES ↓" };
+      const refKey = { VA: "logMAR", DVA: "DVA_logMAR", CS: "logCS", CV: "TES" };
+      let rowsHtml = "";
+      for (const light of LIGHTS) {
+        for (const ttype of ["VA", "DVA", "CS", "CV"]) {
+          for (const dev of DEVICES) {
+            const arr = (summary?.counts?.[light]?.[dev]?.[ttype] || []).map((x) => x.value).filter((v) => !isNaN(v)).sort((a, b) => a - b);
+            if (!arr.length) continue;
+            const med = arr[Math.floor(arr.length / 2)];
+            const fmt = (v) => (ttype === "CV" ? Math.round(v) : v.toFixed(3));
+            const ref = ISMAR_BASELINES[light]?.[refKey[ttype]]?.[dev];
+            rowsHtml += `<tr><td>${light}</td><td>${mapType[ttype]}</td><td><b>${dev}</b></td><td>${arr.length}</td><td><b>${fmt(med)}</b></td><td>[${fmt(arr[0])}, ${fmt(arr[arr.length - 1])}]</td><td>${ref != null ? ref : "—"}</td></tr>`;
+          }
+        }
+      }
+      if (!rowsHtml) {
+        out.innerHTML = `<span class="muted">暂无测试记录。完成任意测试后即可在此一键汇总对比 ISMAR 2026 基线，并导出 CSV。</span>`;
+      } else {
+        out.innerHTML = `
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+            <b>在线汇总报告（对照 IEEE ISMAR 2026 基线中位数）</b>
+            <button class="btn btn-sm btn-primary" id="btn-inline-dl-summary">下载汇总 CSV</button>
+          </div>
+          <table>
+            <thead><tr><th>光照</th><th>指标</th><th>设备</th><th>次数</th><th>中位数</th><th>范围 [Min, Max]</th><th>ISMAR 2026 参考</th></tr></thead>
+            <tbody>${rowsHtml}</tbody>
+          </table>
+          <p class="muted" style="margin:8px 0 0;">提示：如需生成 300 DPI 学术对比图与 9:16 瑞士杂志风手机海报，可从 GitHub 克隆仓库运行本地 <code>python analyze.py</code>。</p>`;
+        $("btn-inline-dl-summary").addEventListener("click", () => {
+          downloadTextFile(`vst_benchmark_summary_${nowTimestamp24h().slice(0, 10)}.csv`, buildSummaryCsvText(summary));
+        });
+      }
+      showToast("在线汇总表已生成");
+      return;
+    }
+
     out.innerHTML = `<span class="muted">正在运行 analyze.py 生成报告与对比图...</span>`;
     const res = await apiPost("/api/analyze", {});
     if (res.ok) {
@@ -1366,11 +1769,21 @@
 
   // ---------- Boot ----------
   async function init() {
+    await detectRuntimeMode();
     const [cfgRes, colRes] = await Promise.all([apiGet("/api/config"), apiGet("/api/colors"), checkMeterStatus()]);
     if (cfgRes.ok) appConfig = cfgRes.config;
     if (colRes.ok) fmColors = colRes.colors;
     await refreshHub();
-    detectCurrentDisplay(false);
+    if (!isStaticMode) {
+      detectCurrentDisplay(false);
+    } else {
+      const hint = $("detected-display-hint");
+      if (hint) {
+        const w = Math.round(window.screen.width * (window.devicePixelRatio || 1));
+        const h = Math.round(window.screen.height * (window.devicePixelRatio || 1));
+        hint.textContent = `当前浏览器屏幕物理分辨率约 ${w}×${h}（在线静态版请手工填写显示器型号）`;
+      }
+    }
   }
 
   init();

@@ -38,7 +38,10 @@
               光照：按用户实测照度（正常光 / 低光） · 双眼 <code>Both</code>
             </div>
           </div>
-          <div style="display:flex; gap:8px;">
+          <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+            <input type="text" id="custom-device-input" placeholder="+ 自定义头显名 (如 Quest Pro)" style="width:185px;" />
+            <button class="btn btn-sm" id="btn-add-device">添加设备</button>
+            <button class="btn" id="btn-export-summary-csv" title="导出所有测试中位数汇总 CSV">导出汇总 CSV</button>
             <button class="btn" id="btn-refresh-hub">刷新进度</button>
             <button class="btn btn-primary" id="btn-run-analyze">生成对比报告与图表</button>
           </div>
@@ -110,8 +113,11 @@
 
       <div class="card">
         <div class="card-header">
-          <h3>最近记录（自动保存在 <code>recordings/</code>）</h3>
-          <span class="muted" id="recent-count-label">0 条</span>
+          <h3 id="recent-recordings-title">最近记录（自动保存在 <code>recordings/</code>）</h3>
+          <div style="display:flex; gap:10px; align-items:center;">
+            <span class="muted" id="recent-count-label">0 条</span>
+            <a class="btn btn-sm" id="link-github-repo" href="https://github.com/zixzaxlad/VST-Visual-Perception-Benchmark" target="_blank" rel="noopener" style="text-decoration:none;">GitHub 仓库 / 实测示例</a>
+          </div>
         </div>
         <div style="overflow-x:auto;">
           <table>
@@ -475,6 +481,6 @@
 
   <div id="toast" class="toast"></div>
 
-  <script src="app.js?v=5"></script>
+  <script src="app.js?v=6"></script>
 </body>
 </html>
