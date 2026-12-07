@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>VST Visual Perception Benchmark Lab</title>
-  <link rel="stylesheet" href="style.css?v=3" />
+  <link rel="stylesheet" href="style.css?v=4" />
 </head>
 <body>
   <header class="topbar">
@@ -29,6 +29,29 @@
   <main class="container">
     <!-- ==================== TAB 1: HUB ==================== -->
     <section id="view-hub" class="view active">
+      <div class="paper-origin-card" id="paper-origin-card">
+        <div class="origin-main">
+          <div class="origin-kicker-row">
+            <span class="origin-badge">IEEE ISMAR 2026</span>
+            <span class="origin-kicker">基于原作者论文开源基准 1:1 复刻与扩展</span>
+          </div>
+          <div class="origin-title">The Perceptual Cost of Passthrough: How Video See-Through HMDs Degrade Human Visual Perception of Acuity, Contrast, and Color</div>
+          <div class="origin-authors">Jialin Wang, Songming Ping, Kemu Xu, Yue Li, Hai-Ning Liang · IEEE ISMAR 2026, pp. 777–787</div>
+          <p class="origin-desc">
+            该论文提出了一套低成本、可复现的心理物理学基准测试框架，通过 <b>Tumbling E 视敏度 (VA)</b>、<b>Pelli-Robson 对比敏感度 (CS)</b> 与 <b>FM-100 色觉排序 (CV)</b> 三维指标，在正常光与低光环境下系统量化 VST 头显透视相对裸眼（<code>eyes</code>）基线的视觉感知损耗。本网页实验台免 Unity 安装即可在浏览器复现全套测试，并扩展了动态拖影 (DVA) 与可视化对比报告。
+          </p>
+        </div>
+        <div class="origin-links">
+          <a class="btn btn-sm origin-link-primary" href="https://github.com/Chaosikaros/VST-Visual-Perception-Benchmark" target="_blank" rel="noopener">原作者 GitHub 仓库 ↗</a>
+          <a class="btn btn-sm" href="https://ieeexplore.ieee.org/abstract/document/11764916" target="_blank" rel="noopener">IEEE Xplore 论文 ↗</a>
+          <div class="origin-video-links">
+            <a class="btn-link-sm" href="https://www.bilibili.com/video/BV1pz1tzJE2J" target="_blank" rel="noopener">Bilibili 中文讲解 ↗</a>
+            <span class="muted">·</span>
+            <a class="btn-link-sm" href="https://www.youtube.com/watch?v=ystNfjcoxQo" target="_blank" rel="noopener">YouTube 视频 ↗</a>
+          </div>
+        </div>
+      </div>
+
       <div class="card">
         <div class="card-header">
           <div class="card-title-block">
@@ -553,6 +576,6 @@
 
   <div id="toast" class="toast"></div>
 
-  <script src="app.js?v=13"></script>
+  <script src="app.js?v=14"></script>
 </body>
 </html>

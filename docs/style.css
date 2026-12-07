@@ -354,6 +354,134 @@ html, body {
   gap: 6px;
 }
 
+.baseline-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #edf2f7;
+  border: 1px solid #cbd5e1;
+  color: #475569;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+/* Academic Origin & Upstream Repo Portal */
+.paper-origin-card {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 14px 20px;
+  padding: 14px 18px;
+  margin-bottom: 16px;
+  background: linear-gradient(180deg, #fcfbf8 0%, #f6f4ee 100%);
+  border: 1px solid #ddd6c7;
+  border-left: 4px solid #c93b22;
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+
+.origin-main {
+  flex: 1 1 560px;
+  min-width: 0;
+}
+
+.origin-kicker-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 5px;
+}
+
+.origin-badge {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: #1e1d1b;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+}
+
+.origin-kicker {
+  font-size: 12px;
+  font-weight: 700;
+  color: #757066;
+}
+
+.origin-title {
+  font-size: 14.5px;
+  font-weight: 800;
+  color: #1e1d1b;
+  line-height: 1.35;
+  margin-bottom: 3px;
+}
+
+.origin-authors {
+  font-size: 12px;
+  color: #6b655c;
+  margin-bottom: 6px;
+}
+
+.origin-desc {
+  margin: 0;
+  font-size: 12.5px;
+  color: #47433c;
+  line-height: 1.55;
+}
+
+.origin-links {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 7px;
+  flex: 0 0 auto;
+  min-width: 190px;
+  align-self: center;
+}
+
+.origin-links a.btn {
+  text-decoration: none;
+  justify-content: center;
+}
+
+a.btn.origin-link-primary {
+  background: #1e1d1b;
+  border-color: #1e1d1b;
+  color: #ffffff;
+}
+
+a.btn.origin-link-primary:hover {
+  background: #33312d;
+  border-color: #33312d;
+  color: #ffffff;
+}
+
+.origin-video-links {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.origin-video-links a {
+  text-decoration: none;
+}
+
+@media (max-width: 820px) {
+  .origin-links {
+    width: 100%;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+}
+
 .inline-select-label {
   display: inline-flex;
   align-items: center;

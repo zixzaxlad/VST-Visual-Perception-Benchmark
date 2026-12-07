@@ -471,7 +471,8 @@
 
   function getHiddenPresetSet() {
     const raw = Array.isArray(appConfig?.hidden_devices) ? appConfig.hidden_devices : [];
-    return new Set(raw.filter((d) => DEFAULT_DEVICES.includes(d)));
+    // Never allow hiding naked-eye baseline ("eyes")
+    return new Set(raw.filter((d) => DEFAULT_DEVICES.includes(d) && d !== "eyes"));
   }
 
   function syncDeviceSelectors() {
@@ -592,6 +593,10 @@
 
   async function removeDevice(name) {
     if (!name) return;
+    if (name === "eyes") {
+      showToast("裸眼 eyes 为基准基线，不可移除");
+      return;
+    }
     if (DEVICES.length <= 1) {
       showToast("至少需保留 1 台测试设备");
       return;
@@ -661,7 +666,6 @@
     if (!summary.ok) return;
     lastSummaryData = summary;
 
-    const canDelete = DEVICES.length > 1;
     let html = "";
     for (const light of LIGHTS) {
       const lightLabel = formatLightLabel(light, true);
@@ -669,12 +673,13 @@
       html += `<table><thead><tr><th>设备</th><th>VA 静态视敏度 (3)</th><th>DVA 动态拖影 (3)</th><th>CS 对比度 (3)</th><th>CV 色觉 (2)</th></tr></thead><tbody>`;
       for (const dev of DEVICES) {
         const rec = summary.counts?.[light]?.[dev] || { VA: [], DVA: [], CS: [], CV: [] };
+        const isBaseline = dev === "eyes";
         const isPreset = DEFAULT_DEVICES.includes(dev);
         const delTitle = isPreset ? `移除预设设备 ${dev}（随时可恢复）` : `移除自定义设备 ${dev}`;
-        const delBtn = canDelete
-          ? `<button type="button" class="custom-dev-del" data-remove-device="${escXml(dev)}" title="${escXml(delTitle)}">×</button>`
-          : "";
-        html += `<tr><td><span class="dev-name-cell"><b>${escXml(dev)}</b>${delBtn}</span></td>`;
+        const devAction = isBaseline
+          ? `<span class="baseline-chip" title="裸眼基线设备（不可移除）">基线</span>`
+          : `<button type="button" class="custom-dev-del" data-remove-device="${escXml(dev)}" title="${escXml(delTitle)}">×</button>`;
+        html += `<tr><td><span class="dev-name-cell"><b>${escXml(dev)}</b>${devAction}</span></td>`;
         for (const ttype of ["VA", "DVA", "CS", "CV"]) {
           const arr = rec[ttype] || [];
           const n = arr.length;

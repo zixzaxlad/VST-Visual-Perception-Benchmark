@@ -557,6 +557,7 @@ def scan_recordings(cfg: dict[str, Any]) -> dict[str, Any]:
     RECORDINGS_DIR.mkdir(parents=True, exist_ok=True)
     customs = [str(d).strip() for d in (cfg.get("custom_devices") or []) if str(d).strip()]
     hidden = {str(d).strip() for d in (cfg.get("hidden_devices") or []) if str(d).strip()}
+    hidden.discard("eyes")
     all_devices = [d for d in DEVICES if d not in hidden]
     for d in customs:
         if d not in all_devices:

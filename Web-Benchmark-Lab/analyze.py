@@ -61,6 +61,7 @@ def get_active_devices(cfg: dict[str, Any], ours_df: pd.DataFrame) -> tuple[list
     """Return (devices_ours, devices_plot) dynamically respecting hidden presets & custom/recorded devices."""
     customs = [str(d).strip() for d in (cfg.get("custom_devices") or []) if str(d).strip()]
     hidden = {str(d).strip() for d in (cfg.get("hidden_devices") or []) if str(d).strip()}
+    hidden.discard("eyes")
     recorded = [str(d).strip() for d in ours_df["device"].dropna().unique().tolist()] if not ours_df.empty else []
 
     devices_ours = [d for d in DEVICES_OURS if d not in hidden]
