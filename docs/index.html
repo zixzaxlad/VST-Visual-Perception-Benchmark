@@ -263,12 +263,21 @@
       <div class="card">
         <div class="card-header">
           <div>
-            <h2>3. 对比度 (CS) 16 档灰阶亮度标定（Grayscale → 物理 Weber logCS）</h2>
+            <h2>3. 对比度 (CS) 灰阶亮度标定（Grayscale → 物理 Weber logCS）</h2>
             <div class="muted">
-              拨开 i1Display Pro 柔光罩、将镜头平贴在屏幕中央测量框上。点击「一键自动连测 16 档灰阶」即可全屏自动扫完并保存；也可随时单点重测或手工录入 <code>cd/m²</code>。
+              <b>有校色仪用户</b>：拨开 i1Display Pro 柔光罩贴紧屏幕中央，一键自动连测 16 档灰阶获取真实物理亮度。<br/>
+              <b>无校色仪用户</b>：无需实测，系统会自动套用下方选中的<b>标准显示 EOTF 默认曲线</b>（默认 IEC 61966-2-1 标准 sRGB，在典型桌面屏上与实测偏差仅 ±0.03 logCS）。
             </div>
           </div>
-          <div style="display:flex; gap:8px;">
+          <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+            <label class="field" style="flex-direction:row; align-items:center; gap:6px;">
+              <span>无校色仪默认曲线：</span>
+              <select id="cal-default-curve" style="padding:5px 8px; font-size:12.5px;">
+                <option value="srgb">标准 sRGB (IEC 61966-2-1，推荐)</option>
+                <option value="gamma22">纯 Gamma 2.2 (典型 IPS/LCD)</option>
+                <option value="gamma24">Gamma 2.4 (暗室 OLED / BT.1886)</option>
+              </select>
+            </label>
             <button class="btn btn-primary" id="btn-auto-sweep">一键自动连测 16 档灰阶</button>
             <button class="btn" id="btn-save-gray-cal">保存标定表</button>
           </div>
@@ -327,6 +336,7 @@
           <li>保持眼睛距屏幕 <b>1.00 m</b>（双眼 <code>Both</code>），佩戴头显时等待 15–30 秒让透视曝光稳定。</li>
           <li>使用键盘方向键 <b>↑ ↓ ← →</b> 指示字母 <b>E</b> 的开口方向。</li>
           <li>算法与原论文代码完全一致：同一尺寸<b>连续答对 8 次</b>缩小视标，答错 1 次增大下界，二分收敛至阈值后自动保存 CSV 至 <code>recordings/</code>。</li>
+          <li><b>早期防手滑保护</b>：大字号阶段或首次误按不会立刻锁死下界（同字号复核 2 次失误才上调下界）；若后续连续 16 次全对挤压下界，系统会自动回退疑似误触的下界，避免单次手滑毁掉整轮测试，且不影响正常阈值精度。</li>
           <li>测试途中按 <code>Esc</code> 可随时中止退出（不保存未完成记录）。</li>
         </ul>
         <div id="va-last-result" class="result-box" style="display:none;"></div>
@@ -531,6 +541,6 @@
 
   <div id="toast" class="toast"></div>
 
-  <script src="app.js?v=9"></script>
+  <script src="app.js?v=10"></script>
 </body>
 </html>

@@ -99,6 +99,7 @@ def default_config() -> dict[str, Any]:
         "cs_letter_height_cm": 4.9,  # Standard Pelli-Robson (~2.8 deg at 1m)
         "spotread_path": discover_spotread(),
         "display_mode_flag": "l",  # Argyll -y l (LCD)
+        "default_cs_curve": "srgb",  # Fallback EOTF when <2 grayscale meter points exist
         "ambient": {
             "Normal": {"target_lux": 572.0, "measured_lux": None, "cct_k": None, "timestamp": None},
             "Low": {"target_lux": 117.0, "measured_lux": None, "cct_k": None, "timestamp": None},
@@ -271,11 +272,21 @@ def run_spotread(mode: str, spotread_path: str, display_flag: str = "l") -> dict
     return {"ok": True, "mode": mode, **parsed}
 
 
+def eval_default_eotf(u: float, preset: str = "srgb") -> float:
+    x = max(0.0, min(1.0, float(u)))
+    if preset == "gamma22":
+        return 0.001 + 0.999 * (x ** 2.2)
+    if preset == "gamma24":
+        return x ** 2.4
+    # IEC 61966-2-1 standard sRGB EOTF
+    return (x / 12.92) if x <= 0.04045 else (((x + 0.055) / 1.055) ** 2.4)
+
+
 def compute_weber_from_calibration(virtual_contrast: float, cfg: dict[str, Any]) -> tuple[float | None, float | None]:
     """
     Map virtual_contrast (0..1) -> physical Weber contrast and logCS using
-    Fritsch-Carlson monotone piecewise cubic Hermite interpolation (or piecewise linear fallback)
-    over the i1Display Pro luminance table.
+    the measured i1Display Pro luminance table, or falling back to standard sRGB EOTF
+    when fewer than 2 measured grayscale points exist.
     """
     rows = cfg.get("grayscale_calibration", [])
     pts = [
@@ -283,8 +294,15 @@ def compute_weber_from_calibration(virtual_contrast: float, cfg: dict[str, Any])
         for r in rows
         if r.get("luminance_cdm2") is not None
     ]
+    vc = max(0.0, min(1.0, float(virtual_contrast)))
     if len(pts) < 2:
-        return None, None
+        preset = str(cfg.get("default_cs_curve") or "srgb")
+        rel_bg = eval_default_eotf(1.0, preset)
+        rel_target = eval_default_eotf(1.0 - vc, preset)
+        weber = max(0.0, (rel_bg - rel_target) / rel_bg)
+        if weber <= 1e-9:
+            return 0.0, None
+        return weber, math.log10(1.0 / weber)
 
     # Sort ascending by virtual_contrast (0 = white, 1 = black)
     pts.sort(key=lambda x: x[0])

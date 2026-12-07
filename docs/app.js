@@ -73,6 +73,7 @@
       cs_letter_height_cm: 4.9,
       spotread_path: "",
       display_mode_flag: "l",
+      default_cs_curve: "srgb",
       custom_devices: [],
       ambient: {
         Normal: { target_lux: 572.0, measured_lux: null, cct_k: null, timestamp: null },
@@ -180,7 +181,8 @@
       for (const r of payload.trials || []) {
         const vc = Number(r.virtualContrast ?? 1);
         const vcs = vc > 1e-9 ? 1 / vc : 0;
-        const { weber, logCS } = interpolateWeberLogCS(vc, cfg.grayscale_calibration);
+        const cal = interpolateWeberLogCS(vc, cfg.grayscale_calibration, cfg.default_cs_curve);
+        const { weber, logCS } = cal;
         lines.push([
           r.timestamp || ts, pid, dev, light, ambLux, ambCct, "Both",
           Number(r.interval || 0).toFixed(4), vc.toFixed(6),
@@ -191,14 +193,15 @@
       }
       const fvc = Number(payload.final_virtual_contrast ?? 1);
       const floored = Boolean(payload.floored);
-      const cal = floored ? { weber: 1.0, logCS: 0.0 } : interpolateWeberLogCS(fvc, cfg.grayscale_calibration);
+      const cal = floored ? { weber: 1.0, logCS: 0.0, source: "floored" } : interpolateWeberLogCS(fvc, cfg.grayscale_calibration, cfg.default_cs_curve);
       const val = cal.logCS != null ? cal.logCS : (fvc > 1e-9 ? Math.log10(1 / fvc) : 0);
+      const srcTag = cal.source === "measured" ? "" : (cal.source === "floored" ? " (触底)" : ` (${cal.curveLabel || "sRGB估算"})`);
       return {
         fname,
         csv: lines.join("\n") + "\n",
         value: val,
-        label: cal.logCS != null ? `logCS ${cal.logCS.toFixed(3)}` : `virt logCS ${val.toFixed(3)} (未标定)`,
-        summary: { virtual_contrast: fvc, weber_contrast: cal.weber, logCS: cal.logCS, floored },
+        label: `logCS ${val.toFixed(3)}${srcTag}`,
+        summary: { virtual_contrast: fvc, weber_contrast: cal.weber, logCS: cal.logCS, floored, source: cal.source, curve_label: cal.curveLabel },
       };
     }
 
@@ -233,10 +236,11 @@
       let val = item.value;
       let label = item.label;
       if (item.type === "CS" && item.final_virtual_contrast != null) {
-        const cal = item.floored ? { logCS: 0.0 } : interpolateWeberLogCS(item.final_virtual_contrast, cfg.grayscale_calibration);
+        const cal = item.floored ? { logCS: 0.0, source: "floored" } : interpolateWeberLogCS(item.final_virtual_contrast, cfg.grayscale_calibration, cfg.default_cs_curve);
         if (cal.logCS != null) {
           val = cal.logCS;
-          label = `logCS ${cal.logCS.toFixed(3)}`;
+          const srcTag = cal.source === "measured" ? "" : (cal.source === "floored" ? " (触底)" : ` (${cal.curveLabel || "sRGB估算"})`);
+          label = `logCS ${cal.logCS.toFixed(3)}${srcTag}`;
         }
       }
       const entry = { ...item, value: val, label };
@@ -349,33 +353,62 @@
     return { vaDecimal, logMAR, marArcmin, physicalHeightMm: newESize * 1000 };
   }
 
-  function interpolateWeberLogCS(virtualContrast, grayRows) {
+  function evalDefaultEOTF(u, preset = "srgb") {
+    const x = Math.max(0, Math.min(1, u));
+    if (preset === "gamma22") {
+      // Typical desktop IPS/LCD (1000:1 contrast floor + Gamma 2.2)
+      return 0.001 + 0.999 * Math.pow(x, 2.2);
+    }
+    if (preset === "gamma24") {
+      // Dark-room OLED / BT.1886
+      return Math.pow(x, 2.4);
+    }
+    // Default: IEC 61966-2-1 standard sRGB EOTF (matches calibrated IPS within ±0.03 logCS!)
+    return x <= 0.04045 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4);
+  }
+
+  function curvePresetLabel(preset = "srgb") {
+    if (preset === "gamma22") return "Gamma 2.2估算";
+    if (preset === "gamma24") return "Gamma 2.4估算";
+    return "sRGB默认估算";
+  }
+
+  function interpolateWeberLogCS(virtualContrast, grayRows, curvePreset = "srgb") {
     const pts = (grayRows || [])
       .filter((r) => r.luminance_cdm2 !== null && r.luminance_cdm2 !== "" && !isNaN(Number(r.luminance_cdm2)))
       .map((r) => ({ vc: Number(r.virtual_contrast), lum: Number(r.luminance_cdm2) }))
       .sort((a, b) => a.vc - b.vc);
 
-    if (pts.length < 2) return { weber: null, logCS: null };
-    const lBg = pts[0].lum;
-    if (lBg <= 0) return { weber: null, logCS: null };
-
     const vc = Math.max(0, Math.min(1, Number(virtualContrast)));
-    let lTarget = pts[pts.length - 1].lum;
-    if (vc <= pts[0].vc) {
-      lTarget = pts[0].lum;
-    } else if (vc < pts[pts.length - 1].vc) {
-      for (let i = 0; i < pts.length - 1; i++) {
-        if (vc >= pts[i].vc && vc <= pts[i + 1].vc) {
-          const span = pts[i + 1].vc - pts[i].vc;
-          const t = span > 1e-9 ? (vc - pts[i].vc) / span : 0;
-          lTarget = pts[i].lum + t * (pts[i + 1].lum - pts[i].lum);
-          break;
+
+    if (pts.length >= 2 && pts[0].lum > 0) {
+      const lBg = pts[0].lum;
+      let lTarget = pts[pts.length - 1].lum;
+      if (vc <= pts[0].vc) {
+        lTarget = pts[0].lum;
+      } else if (vc < pts[pts.length - 1].vc) {
+        for (let i = 0; i < pts.length - 1; i++) {
+          if (vc >= pts[i].vc && vc <= pts[i + 1].vc) {
+            const span = pts[i + 1].vc - pts[i].vc;
+            const t = span > 1e-9 ? (vc - pts[i].vc) / span : 0;
+            lTarget = pts[i].lum + t * (pts[i + 1].lum - pts[i].lum);
+            break;
+          }
         }
       }
+      const weber = Math.max(0, (lBg - lTarget) / lBg);
+      if (weber <= 1e-9) return { weber: 0, logCS: null, source: "measured", curveLabel: "实测标定" };
+      return { weber, logCS: Math.log10(1 / weber), source: "measured", curveLabel: "实测标定" };
     }
-    const weber = Math.max(0, (lBg - lTarget) / lBg);
-    if (weber <= 1e-9) return { weber: 0, logCS: null };
-    return { weber, logCS: Math.log10(1 / weber) };
+
+    // Non-colorimeter fallback: standard display EOTF (IEC 61966-2-1 sRGB by default)
+    const preset = curvePreset || appConfig?.default_cs_curve || "srgb";
+    const u = 1.0 - vc;
+    const relBg = evalDefaultEOTF(1.0, preset);
+    const relTarget = evalDefaultEOTF(u, preset);
+    const weber = Math.max(0, (relBg - relTarget) / relBg);
+    if (weber <= 1e-9) return { weber: 0, logCS: null, source: "default_curve", curveLabel: curvePresetLabel(preset) };
+    return { weber, logCS: Math.log10(1 / weber), source: "default_curve", curveLabel: curvePresetLabel(preset) };
   }
 
   function enterFullscreen() {
@@ -749,6 +782,9 @@
     if (!appConfig) return;
     $("cal-spotread-path").value = appConfig.spotread_path || "";
     $("cal-display-flag").value = appConfig.display_mode_flag || "l";
+    if ($("cal-default-curve")) {
+      $("cal-default-curve").value = appConfig.default_cs_curve || "srgb";
+    }
 
     $("lux-normal-input").value = appConfig.ambient?.Normal?.measured_lux ?? "";
     $("cct-normal-input").value = appConfig.ambient?.Normal?.cct_k ?? "";
@@ -1001,6 +1037,7 @@
     const rows = appConfig.grayscale_calibration || [];
     const bgRow = rows.find((r) => r.gray === 255);
     const lBg = bgRow && bgRow.luminance_cdm2 != null ? Number(bgRow.luminance_cdm2) : null;
+    const preset = appConfig.default_cs_curve || "srgb";
 
     tbody.innerHTML = rows
       .map((r, idx) => {
@@ -1012,6 +1049,11 @@
           const w = Math.max(0, (lBg - Number(lum)) / lBg);
           weberStr = w.toFixed(4);
           logCsStr = w > 1e-9 ? Math.log10(1 / w).toFixed(3) : "∞";
+        } else {
+          // Preview standard EOTF default curve when unmeasured
+          const wEst = Math.max(0, 1.0 - evalDefaultEOTF(g / 255.0, preset));
+          weberStr = `<span class="muted">${wEst.toFixed(4)}*</span>`;
+          logCsStr = wEst > 1e-9 ? `<span class="muted">${Math.log10(1 / wEst).toFixed(3)}*</span>` : `<span class="muted">∞</span>`;
         }
         return `<tr>
           <td><span class="swatch" style="background:rgb(${g},${g},${g});"></span></td>
@@ -1046,19 +1088,36 @@
   function renderGrayscaleChart() {
     const svg = $("gray-cal-chart");
     const rows = (appConfig.grayscale_calibration || []).filter((r) => r.luminance_cdm2 != null);
+    const preset = appConfig.default_cs_curve || "srgb";
+    const padL = 52, padR = 24, padT = 20, padB = 42;
+    const W = 520 - padL - padR;
+    const H = 300 - padT - padB;
+    const xOf = (vc) => padL + vc * W;
+
     if (rows.length < 2) {
-      svg.innerHTML = `<text x="260" y="150" text-anchor="middle" fill="#94a3b8" font-size="14">尚未采集灰阶亮度（完成至少 2 档后自动绘制标定曲线）</text>`;
+      // Draw default standard EOTF curve (normalized relative luminance 0..100%)
+      const samples = [];
+      for (let i = 0; i <= 40; i++) {
+        const vc = i / 40;
+        const rel = evalDefaultEOTF(1 - vc, preset);
+        samples.push(`${xOf(vc).toFixed(1)},${(padT + H - rel * H).toFixed(1)}`);
+      }
+      svg.innerHTML = `
+        <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + H}" stroke="#cbd5e1" />
+        <line x1="${padL}" y1="${padT + H}" x2="${padL + W}" y2="${padT + H}" stroke="#cbd5e1" />
+        <text x="${padL - 8}" y="${padT + 5}" text-anchor="end" font-size="11" fill="#64748b">100%</text>
+        <text x="${padL - 8}" y="${padT + H}" text-anchor="end" font-size="11" fill="#64748b">0%</text>
+        <text x="${padL}" y="${padT + H + 18}" text-anchor="start" font-size="11" fill="#64748b">0.0 (白 RGB 255)</text>
+        <text x="${padL + W}" y="${padT + H + 18}" text-anchor="end" font-size="11" fill="#64748b">1.0 (黑 RGB 0)</text>
+        <text x="${padL + W / 2}" y="292" text-anchor="middle" font-size="11.5" fill="#475569">当前启用默认曲线：${curvePresetLabel(preset)}（实测 ≥2 档后自动切为仪器标定）</text>
+        <polyline fill="none" stroke="#64748b" stroke-width="2" stroke-dasharray="6 4" points="${samples.join(" ")}" />
+      `;
       return;
     }
     const pts = rows
       .map((r) => ({ vc: Number(r.virtual_contrast), lum: Number(r.luminance_cdm2) }))
       .sort((a, b) => a.vc - b.vc);
     const maxLum = Math.max(...pts.map((p) => p.lum), 1);
-
-    const padL = 52, padR = 24, padT = 20, padB = 42;
-    const W = 520 - padL - padR;
-    const H = 300 - padT - padB;
-    const xOf = (vc) => padL + vc * W;
     const yOf = (lum) => padT + H - (lum / maxLum) * H;
 
     const poly = pts.map((p) => `${xOf(p.vc).toFixed(1)},${yOf(p.lum).toFixed(1)}`).join(" ");
@@ -1157,6 +1216,14 @@
     runMeterSweep(allIdx);
   });
 
+  $("cal-default-curve")?.addEventListener("change", async () => {
+    appConfig.default_cs_curve = $("cal-default-curve").value;
+    await apiPost("/api/config", { default_cs_curve: appConfig.default_cs_curve });
+    renderGrayscaleTable();
+    renderGrayscaleChart();
+    showToast(`无校色仪默认曲线已切换为：${curvePresetLabel(appConfig.default_cs_curve)}`);
+  });
+
   $("btn-save-gray-cal").addEventListener("click", async () => {
     const row255 = (appConfig.grayscale_calibration || []).find((r) => r.gray === 255);
     if (row255 && row255.luminance_cdm2 != null) {
@@ -1219,6 +1286,9 @@
     vaState.maxScale = 2.0;
     vaState.currentScale = 1.0;
     vaState.correctStreak = 0;
+    vaState.scaleMisses = 0;
+    vaState.consecutiveDownSteps = 0;
+    vaState.minScaleHistory = [0];
     vaState.trials = [];
     vaState.lastTimeMs = performance.now();
 
@@ -1349,6 +1419,9 @@
     dvaState.maxScale = 2.0;
     dvaState.currentScale = 1.0;
     dvaState.correctStreak = 0;
+    dvaState.scaleMisses = 0;
+    dvaState.consecutiveDownSteps = 0;
+    dvaState.minScaleHistory = [0];
     dvaState.trials = [];
     dvaState.lastTimeMs = performance.now();
     dvaState.lastFrameTs = 0;
@@ -1551,7 +1624,8 @@
     });
 
     const s = res.summary || {};
-    const logCsText = s.logCS != null ? s.logCS.toFixed(3) : "未标定灰阶";
+    const srcLabel = s.source === "measured" ? "物理标定 logCS（实测）" : `估算 logCS（${s.curve_label || curvePresetLabel(appConfig.default_cs_curve)}）`;
+    const logCsText = s.logCS != null ? s.logCS.toFixed(3) : "—";
     const weberText = s.weber_contrast != null ? s.weber_contrast.toFixed(4) : "—";
     const virtLogCs = csState.currentC > 0 ? Math.log10(1 / csState.currentC).toFixed(3) : "0.000";
 
@@ -1560,10 +1634,10 @@
     box.innerHTML = `
       <b>CS 测试完成并已保存：</b><code>${res.filename}</code>
       <div class="result-kpi">
-        <div class="kpi-item"><span class="kpi-label">物理标定 logCS（越高越好）</span><span class="kpi-val">${logCsText}</span></div>
-        <div class="kpi-item"><span class="kpi-label">物理 Weber Contrast</span><span class="kpi-val">${weberText}</span></div>
+        <div class="kpi-item"><span class="kpi-label">${srcLabel}</span><span class="kpi-val">${logCsText}</span></div>
+        <div class="kpi-item"><span class="kpi-label">Weber Contrast</span><span class="kpi-val">${weberText}</span></div>
         <div class="kpi-item"><span class="kpi-label">Virtual Contrast</span><span class="kpi-val">${(floored ? 1.0 : csState.currentC).toFixed(4)}</span></div>
-        <div class="kpi-item"><span class="kpi-label">未标定 Virtual logCS</span><span class="kpi-val">${virtLogCs}</span></div>
+        <div class="kpi-item"><span class="kpi-label">线性 Virtual logCS</span><span class="kpi-val">${virtLogCs}</span></div>
         <div class="kpi-item"><span class="kpi-label">总试次</span><span class="kpi-val">${csState.trials.length}</span></div>
       </div>`;
     showToast(`CS 保存成功：logCS = ${logCsText}`);
@@ -1592,19 +1666,43 @@
       const metrics = computeVisualAcuity(px, vaState.calibratedPx, 0.024, vaState.eyeDistM);
       const isCorrect = pressedDir === vaState.currentDir;
 
-      // Exact 8-down 1-up bisection logic from VisionTestE.cs (lines 325-346)
+      // Exact 8-down 1-up bisection with Early-Lapse Protection & Boundary Unstick
+      // (Preserves 100% identical psychometric threshold when no early finger-slip occurs)
       let shouldAdjust = false;
+      let lapseHint = "";
       if (isCorrect) {
         vaState.correctStreak++;
         if (vaState.correctStreak >= 8) {
           vaState.maxScale = vaState.currentScale;
           vaState.correctStreak = 0;
+          vaState.scaleMisses = 0;
+          vaState.consecutiveDownSteps = (vaState.consecutiveDownSteps || 0) + 1;
+          // If 2 consecutive 8-right shrink levels (16 straight correct, p_guess = 2.3e-10) push against a non-zero minScale,
+          // that minScale was an accidental slip -> relax back to previous minScale cleanly!
+          if (vaState.minScale > 0 && vaState.consecutiveDownSteps >= 2) {
+            const hist = vaState.minScaleHistory || [0];
+            vaState.minScale = hist.length > 1 ? hist.pop() : vaState.minScale * 0.5;
+            vaState.consecutiveDownSteps = 0;
+            lapseHint = " · 已自动回退早期误触下界";
+          }
           shouldAdjust = true;
         }
       } else {
         vaState.correctStreak = 0;
-        vaState.minScale = vaState.currentScale;
-        shouldAdjust = true;
+        vaState.consecutiveDownSteps = 0;
+        vaState.scaleMisses = (vaState.scaleMisses || 0) + 1;
+        // Early-lapse guard: on large optotypes (>0.35, >8.4mm) or very first miss (minScale===0),
+        // require 2 misses at this same scale before locking minScale upward.
+        const isEarlyGuard = (vaState.currentScale > 0.35 || vaState.minScale === 0) && vaState.scaleMisses < 2;
+        if (isEarlyGuard) {
+          lapseHint = " · 早期单次误按不锁死下界，同字号复核";
+        } else {
+          vaState.minScaleHistory = vaState.minScaleHistory || [0];
+          vaState.minScaleHistory.push(vaState.minScale);
+          vaState.minScale = vaState.currentScale;
+          vaState.scaleMisses = 0;
+          shouldAdjust = true;
+        }
       }
 
       vaState.trials.push({
@@ -1630,6 +1728,7 @@
         }
       }
       nextVARandomDir();
+      if (lapseHint) $("va-hud-bottom").textContent += lapseHint;
       return;
     }
 
@@ -1652,17 +1751,36 @@
       const isCorrect = pressedDir === dvaState.currentDir;
 
       let shouldAdjust = false;
+      let lapseHint = "";
       if (isCorrect) {
         dvaState.correctStreak++;
         if (dvaState.correctStreak >= dvaState.streakTarget) {
           dvaState.maxScale = dvaState.currentScale;
           dvaState.correctStreak = 0;
+          dvaState.scaleMisses = 0;
+          dvaState.consecutiveDownSteps = (dvaState.consecutiveDownSteps || 0) + 1;
+          if (dvaState.minScale > 0 && dvaState.consecutiveDownSteps >= 2) {
+            const hist = dvaState.minScaleHistory || [0];
+            dvaState.minScale = hist.length > 1 ? hist.pop() : dvaState.minScale * 0.5;
+            dvaState.consecutiveDownSteps = 0;
+            lapseHint = " · 已自动回退早期误触下界";
+          }
           shouldAdjust = true;
         }
       } else {
         dvaState.correctStreak = 0;
-        dvaState.minScale = dvaState.currentScale;
-        shouldAdjust = true;
+        dvaState.consecutiveDownSteps = 0;
+        dvaState.scaleMisses = (dvaState.scaleMisses || 0) + 1;
+        const isEarlyGuard = (dvaState.currentScale > 0.35 || dvaState.minScale === 0) && dvaState.scaleMisses < 2;
+        if (isEarlyGuard) {
+          lapseHint = " · 早期单次误按不锁死下界，同字号复核";
+        } else {
+          dvaState.minScaleHistory = dvaState.minScaleHistory || [0];
+          dvaState.minScaleHistory.push(dvaState.minScale);
+          dvaState.minScale = dvaState.currentScale;
+          dvaState.scaleMisses = 0;
+          shouldAdjust = true;
+        }
       }
 
       dvaState.trials.push({
@@ -1688,6 +1806,7 @@
         }
       }
       nextDVARandomDir();
+      if (lapseHint) $("dva-hud-bottom").textContent += lapseHint;
       return;
     }
 

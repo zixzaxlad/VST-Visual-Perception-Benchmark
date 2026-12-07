@@ -81,10 +81,24 @@ def build_luminance_interpolator(cfg: dict[str, Any]):
     return xs, ys, l_bg
 
 
-def virtual_to_physical_logcs(vc: float, xs: np.ndarray | None, ys: np.ndarray | None, l_bg: float | None) -> tuple[float | None, float | None]:
+def eval_default_eotf(u: float, preset: str = "srgb") -> float:
+    x = max(0.0, min(1.0, float(u)))
+    if preset == "gamma22":
+        return 0.001 + 0.999 * (x ** 2.2)
+    if preset == "gamma24":
+        return x ** 2.4
+    return (x / 12.92) if x <= 0.04045 else (((x + 0.055) / 1.055) ** 2.4)
+
+
+def virtual_to_physical_logcs(vc: float, xs: np.ndarray | None, ys: np.ndarray | None, l_bg: float | None, preset: str = "srgb") -> tuple[float | None, float | None]:
     vc_clamped = max(0.0, min(1.0, float(vc)))
     if xs is None or ys is None or l_bg is None:
-        return None, None
+        rel_bg = eval_default_eotf(1.0, preset)
+        rel_target = eval_default_eotf(1.0 - vc_clamped, preset)
+        weber = max(0.0, (rel_bg - rel_target) / rel_bg)
+        if weber <= 1e-9:
+            return 0.0, None
+        return weber, math.log10(1.0 / weber)
     l_target = float(np.interp(vc_clamped, xs, ys))
     weber = max(0.0, (l_bg - l_target) / l_bg)
     if weber <= 1e-9:
