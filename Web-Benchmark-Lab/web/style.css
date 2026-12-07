@@ -374,11 +374,10 @@ html, body {
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 14px 20px;
-  padding: 14px 18px;
+  padding: 16px 20px;
   margin-bottom: 16px;
-  background: linear-gradient(180deg, #fcfbf8 0%, #f6f4ee 100%);
-  border: 1px solid #ddd6c7;
-  border-left: 4px solid #c93b22;
+  background: var(--surface);
+  border: 1px solid var(--border);
   border-radius: var(--radius);
   box-shadow: var(--shadow);
 }
@@ -1328,17 +1327,8 @@ code {
 .takeaway-card {
   background: #ffffff;
   border: 1px solid #e2dcd0;
-  border-left: 3px solid #1e1d1b;
-  border-radius: 6px;
-  padding: 10px 12px;
-}
-
-.takeaway-card.accent {
-  border-left-color: #c93b22;
-}
-
-.takeaway-card.green {
-  border-left-color: #1d5b47;
+  border-radius: 8px;
+  padding: 10px 14px;
 }
 
 .takeaway-kicker {
