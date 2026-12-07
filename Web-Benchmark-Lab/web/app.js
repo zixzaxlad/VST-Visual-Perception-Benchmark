@@ -665,13 +665,18 @@
     if (idx255 >= 0) runMeterSweep([idx255]);
   });
 
+  let detectedDisplayInfo = null;
+
   async function detectCurrentDisplay(forceFill = false) {
     const cx = Math.round((window.screenX ?? window.screenLeft ?? 0) + (window.outerWidth || window.innerWidth) / 2);
     const cy = Math.round((window.screenY ?? window.screenTop ?? 0) + (window.outerHeight || window.innerHeight) / 2);
     const res = await apiGet(`/api/displays?cx=${cx}&cy=${cy}`);
-    if (!res.ok || !res.current) return;
+    if (!res.ok || !res.current) return null;
     const d = res.current;
-    const sizeStr = d.width_cm && d.height_cm ? ` · EDID 面板尺寸 ${d.width_cm}×${d.height_cm} cm` : "";
+    detectedDisplayInfo = d;
+    const sizeStr = d.width_mm && d.height_mm
+      ? ` · EDID ${d.width_mm}×${d.height_mm} mm (约 ${d.diag_in || "?"} 英寸)`
+      : (d.width_cm && d.height_cm ? ` · EDID ${d.width_cm}×${d.height_cm} cm` : "");
     const hint = $("detected-display-hint");
     if (hint) {
       hint.textContent = `当前网页所在屏幕：${d.label}${sizeStr}（如厂商 EDID 未写入零售后缀，可直接在上方输入框手工修改）`;
@@ -683,6 +688,7 @@
       await apiPost("/api/config", { monitor_meta: appConfig.monitor_meta });
       if (forceFill) showToast(`已识别当前屏幕：${d.label}`);
     }
+    return d;
   }
 
   $("btn-detect-display").addEventListener("click", () => detectCurrentDisplay(true));
@@ -812,6 +818,66 @@
     updateVACalPreview(ePx);
   }
 
+  function guessDefaultDiagonalInches(physW, physH) {
+    const aspect = physW / Math.max(1, physH);
+    if (aspect > 2.1) return 34.0; // Ultrawide
+    if (physW >= 3800) return 27.0; // 4K desktop
+    if (physW >= 2800 && physW < 3600) return 14.2; // High-DPI laptop / MacBook
+    if (physW >= 2500) return 27.0; // QHD desktop
+    if (physW <= 1600) return 14.0;
+    return 24.0;
+  }
+
+  async function autoEstimateScreenScale(showMsg = true) {
+    const dpr = window.devicePixelRatio || 1;
+    const selVal = $("cal-diag-select")?.value || "auto";
+
+    // 1. If "auto" and running Local Mode with real EDID physical mm dimensions -> exact EDID calc!
+    if (selVal === "auto" && !isStaticMode) {
+      const d = detectedDisplayInfo || (await detectCurrentDisplay(false));
+      if (d && d.width_mm && d.height_mm && d.native_w && d.native_h) {
+        const physPxPerMmX = d.native_w / d.width_mm;
+        const physPxPerMmY = d.native_h / d.height_mm;
+        const cssPxPerMm = ((physPxPerMmX + physPxPerMmY) / 2) / dpr;
+        const estE = cssPxPerMm * E_TARGET_MM;
+        updateVACalPreview(estE);
+        if (showMsg) {
+          showToast(`已按 EDID (${d.native_w}×${d.native_h}, ${d.width_mm}×${d.height_mm}mm, 缩放 ${dpr.toFixed(2)}×) 自动估算：E = ${estE.toFixed(1)} px`, 3600);
+        }
+        return estE;
+      }
+    }
+
+    // 2. Browser-only / user-selected diagonal inches + physical screen resolution + DPR
+    const physW = Math.round(window.screen.width * dpr);
+    const physH = Math.round(window.screen.height * dpr);
+    let diagIn;
+    if (selVal === "custom") {
+      diagIn = Number($("cal-diag-custom")?.value || 27);
+    } else if (selVal === "auto") {
+      diagIn = guessDefaultDiagonalInches(physW, physH);
+    } else {
+      diagIn = Number(selVal);
+    }
+    if (!diagIn || diagIn < 8 || diagIn > 120) diagIn = 27.0;
+
+    const physPpi = Math.hypot(physW, physH) / diagIn;
+    const cssPxPerMm = physPpi / (25.4 * dpr);
+    const estE = cssPxPerMm * E_TARGET_MM;
+    updateVACalPreview(estE);
+    if (showMsg) {
+      showToast(`已按 ${diagIn}" 屏幕 (${physW}×${physH}, 缩放 ${dpr.toFixed(2)}×) 估算：E = ${estE.toFixed(1)} px，建议再贴银行卡微调 ±1mm`, 3800);
+    }
+    return estE;
+  }
+
+  $("cal-diag-select").addEventListener("change", () => {
+    const isCustom = $("cal-diag-select").value === "custom";
+    $("cal-diag-custom").style.display = isCustom ? "inline-block" : "none";
+    if (!isCustom) autoEstimateScreenScale(true);
+  });
+  $("btn-auto-estimate-dpi").addEventListener("click", () => autoEstimateScreenScale(true));
+
   $("cal-e-slider").addEventListener("input", (e) => updateVACalPreview(e.target.value));
   $("cal-e-px-input").addEventListener("input", (e) => updateVACalPreview(e.target.value));
   $("cal-e-minus").addEventListener("click", () => updateVACalPreview(Number($("cal-e-px-input").value) - 0.5));
@@ -825,7 +891,8 @@
   $("btn-save-va-cal").addEventListener("click", async () => {
     const px = Number(Number($("cal-e-px-input").value).toFixed(2));
     appConfig.va_calibrated_e_px = px;
-    await apiPost("/api/config", { va_calibrated_e_px: px });
+    appConfig.va_cal_user_saved = true;
+    await apiPost("/api/config", { va_calibrated_e_px: px, va_cal_user_saved: true });
     showToast(`尺寸校准已保存（2.40 cm = ${px} CSS px，银行卡宽 ${(px * CARD_WIDTH_MM / E_TARGET_MM).toFixed(1)} px）`);
   });
 
@@ -1830,6 +1897,12 @@
         const w = Math.round(window.screen.width * (window.devicePixelRatio || 1));
         const h = Math.round(window.screen.height * (window.devicePixelRatio || 1));
         hint.textContent = `当前浏览器屏幕物理分辨率约 ${w}×${h}（在线静态版请手工填写显示器型号）`;
+      }
+      if (!appConfig?.va_cal_user_saved) {
+        const est = await autoEstimateScreenScale(false);
+        if (est && appConfig) {
+          appConfig.va_calibrated_e_px = Number(est.toFixed(1));
+        }
       }
     }
   }

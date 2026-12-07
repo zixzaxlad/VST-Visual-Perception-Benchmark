@@ -193,6 +193,23 @@
             <button type="button" class="cal-mode-btn active" id="btn-cal-mode-card">银行卡 / 身份证校准（免直尺）</button>
             <button type="button" class="cal-mode-btn" id="btn-cal-mode-ruler">直尺校准（2.40 cm 视标 E）</button>
           </div>
+          <div class="cal-auto-bar">
+            <span class="muted">屏幕对角线估算：</span>
+            <select id="cal-diag-select" style="padding:4px 8px; font-size:12.5px;">
+              <option value="auto">自动探测 / 推荐</option>
+              <option value="13.3">13.3 英寸 (笔记本)</option>
+              <option value="14.0">14.0 英寸 (笔记本)</option>
+              <option value="15.6">15.6 英寸 (笔记本)</option>
+              <option value="16.0">16.0 英寸 (笔记本)</option>
+              <option value="23.8">23.8 / 24 英寸显示器</option>
+              <option value="27.0">27 英寸显示器</option>
+              <option value="31.5">32 英寸显示器</option>
+              <option value="34.0">34 英寸带鱼屏</option>
+              <option value="custom">自定义英寸...</option>
+            </select>
+            <input type="number" id="cal-diag-custom" step="0.1" min="10" max="100" placeholder="英寸" style="width:68px; padding:4px 6px; font-size:12.5px; display:none;" />
+            <button type="button" class="btn btn-sm" id="btn-auto-estimate-dpi">一键自动估算</button>
+          </div>
           <p class="muted" id="cal-size-desc" style="margin-top:0;">
             拿出一张标准<b>银行卡 / 身份证</b>（ISO 7810 标准尺寸 <b>85.60 × 53.98 mm</b>）贴在屏幕上，拖动下方滑块让卡片边框与实体卡完全重合即可自动算出 2.40 cm 视标像素。
             当前 <code>devicePixelRatio = <span id="cal-dpr">1</span></code>。
@@ -510,6 +527,6 @@
 
   <div id="toast" class="toast"></div>
 
-  <script src="app.js?v=7"></script>
+  <script src="app.js?v=8"></script>
 </body>
 </html>

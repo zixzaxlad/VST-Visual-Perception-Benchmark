@@ -603,13 +603,41 @@ def scan_recordings(cfg: dict[str, Any]) -> dict[str, Any]:
 
 
 def parse_edid_bytes(raw: bytes) -> dict[str, Any]:
-    """Parse 128-byte EDID block for monitor name (0xFC), serial (0xFF), and physical size (cm)."""
-    info: dict[str, Any] = {"name": "", "serial": "", "width_cm": None, "height_cm": None}
+    """Parse 128-byte EDID block for monitor name (0xFC), serial (0xFF), native res, and exact physical size (mm)."""
+    info: dict[str, Any] = {
+        "name": "",
+        "serial": "",
+        "width_cm": None,
+        "height_cm": None,
+        "width_mm": None,
+        "height_mm": None,
+        "native_w": None,
+        "native_h": None,
+        "diag_in": None,
+    }
     if len(raw) < 128 or raw[:8] != b"\x00\xff\xff\xff\xff\xff\xff\x00":
         return info
     if raw[21] and raw[22]:
         info["width_cm"] = int(raw[21])
         info["height_cm"] = int(raw[22])
+    # First Detailed Timing Descriptor (bytes 54..71) holds native active pixels & exact mm size
+    dtd = raw[54:72]
+    if dtd[0] != 0 or dtd[1] != 0:
+        h_active = dtd[2] | ((dtd[4] & 0xF0) << 4)
+        v_active = dtd[5] | ((dtd[7] & 0xF0) << 4)
+        h_mm = dtd[12] | ((dtd[14] & 0xF0) << 4)
+        v_mm = dtd[13] | ((dtd[14] & 0x0F) << 8)
+        if h_active >= 640 and v_active >= 480:
+            info["native_w"] = int(h_active)
+            info["native_h"] = int(v_active)
+        if h_mm >= 100 and v_mm >= 80:
+            info["width_mm"] = int(h_mm)
+            info["height_mm"] = int(v_mm)
+    if info["width_mm"] is None and info["width_cm"]:
+        info["width_mm"] = info["width_cm"] * 10
+        info["height_mm"] = info["height_cm"] * 10
+    if info["width_mm"] and info["height_mm"]:
+        info["diag_in"] = round(math.hypot(info["width_mm"], info["height_mm"]) / 25.4, 1)
     for off in (54, 72, 90, 108):
         blk = raw[off : off + 18]
         if blk[:3] == b"\x00\x00\x00":
@@ -662,7 +690,10 @@ def get_windows_displays() -> list[dict[str, Any]]:
         parts = dd.DeviceID.replace("\\\\?\\", "").split("#")
         hwid = parts[1] if len(parts) > 2 else ""
         inst = parts[2] if len(parts) > 2 else ""
-        edid = {"name": "", "serial": "", "width_cm": None, "height_cm": None}
+        edid = {
+            "name": "", "serial": "", "width_cm": None, "height_cm": None,
+            "width_mm": None, "height_mm": None, "native_w": None, "native_h": None, "diag_in": None,
+        }
         if hwid and inst:
             try:
                 key_path = rf"SYSTEM\CurrentControlSet\Enum\DISPLAY\{hwid}\{inst}\Device Parameters"
@@ -683,6 +714,11 @@ def get_windows_displays() -> list[dict[str, Any]]:
             "serial": edid["serial"],
             "width_cm": edid["width_cm"],
             "height_cm": edid["height_cm"],
+            "width_mm": edid["width_mm"],
+            "height_mm": edid["height_mm"],
+            "native_w": edid["native_w"],
+            "native_h": edid["native_h"],
+            "diag_in": edid["diag_in"],
         })
         return 1
 
